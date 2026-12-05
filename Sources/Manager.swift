@@ -542,16 +542,29 @@ final class OverlayManager {
         else if clearedAt[id] == nil { clearedAt[id] = CACurrentMediaTime() }
     }
 
-    /// The moment an agent window gets a real task title, it gets a label.
+    private var naming = Set<Int>()      // windows out with Claude for a name right now
+    private var namerTried = Set<Int>()  // Claude had its go; these fall back to the plain rules
+
+    /// The moment an agent window gets a real task title, it gets a label:
+    /// Claude picks a one-word group and a three-word task, the plain rules
+    /// step in when Claude is missing or gives no answer.
     private func autoLabel() {
         let store = Store.shared
         guard store.auto else { return }
         var procs: Procs?
-        for (id, i) in info where store.group(forWindow: id) == nil && !store.isSkipped(id) {
+        var asks: [Namer.Ask] = []
+        for (id, i) in info where store.group(forWindow: id) == nil && !store.isSkipped(id) && !naming.contains(id) {
             let st = parsed[id]?.state ?? .none
             guard st == .working || st == .yourTurn || st == .needsYou else { continue }
+            let task = TerminalScript.subtitle(from: i.title)
+            guard !task.isEmpty, task.caseInsensitiveCompare("Claude Code") != .orderedSame else { continue }
             if procs == nil { procs = Procs.all() }
             let cwd = i.tty.flatMap { procs?.cwd(tty: $0) }
+            if Namer.claude != nil && !namerTried.contains(id) {
+                let prompt = i.tty.flatMap { procs?.claudePid(tty: $0) }.flatMap { Namer.firstPrompt(claudePid: $0) }
+                asks.append(Namer.Ask(id: id, title: task, prompt: prompt, cwd: cwd))
+                continue
+            }
             guard let pick = TerminalScript.autoName(title: i.title, cwd: cwd, groups: store.groups) else { continue }
             store.label(window: id, name: pick.name, color: nil, auto: true)
             // A second "Placard ..." window turns "Placard Background" into "Placard".
@@ -561,6 +574,22 @@ final class OverlayManager {
                 Log.write("auto-group \(g.name) renamed to \(word)")
             }
             Log.write("auto-labeled \(id) as \(pick.name)" + (cwd.map { " (cwd \($0))" } ?? ""))
+        }
+        // One call at a time, so the next batch sees the groups this one made.
+        guard !asks.isEmpty, naming.isEmpty else { return }
+        asks.forEach { naming.insert($0.id); namerTried.insert($0.id) }
+        let groups = store.groups.map { g in
+            (name: g.name, tasks: store.windows(in: g).compactMap { store.task(forWindow: $0) ?? parsed[$0]?.subtitle })
+        }
+        Namer.name(asks, groups: groups, projects: Projects.names().filter { !$0.hasPrefix("_") }) { [weak self] picks in
+            guard let self else { return }
+            self.naming.removeAll()
+            for a in asks where store.group(forWindow: a.id) == nil && !store.isSkipped(a.id) {
+                guard let p = picks[a.id] else { continue }   // no answer: the plain rules take it next poll
+                store.label(window: a.id, name: p.group, color: nil, auto: true)
+                if !p.task.isEmpty { store.setTask(p.task, forWindow: a.id) }
+                Log.write("auto-labeled \(a.id) as \(p.group): \(p.task)")
+            }
         }
     }
 

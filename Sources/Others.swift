@@ -501,6 +501,9 @@ struct Procs {
         list.contains { $0.tty == tty && !Self.shells.contains($0.comm) }
     }
 
+    /// The Claude Code process on this tty, if one runs there.
+    func claudePid(tty: String) -> pid_t? { list.first { $0.tty == tty && $0.comm == "claude" }?.pid }
+
     /// Where the agent on this tty works: Claude's own cwd when it runs there,
     /// else the foreground process's.
     func cwd(tty: String) -> String? {
