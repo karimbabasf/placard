@@ -246,6 +246,7 @@ final class OverlayManager {
             TerminalScript.killStrayFlashes()
             haywireDirty = Set(stuck)
         }
+        Store.shared.migrateToLiveNames()
         refreshInfo()
     }
 
@@ -279,7 +280,10 @@ final class OverlayManager {
     func tick() {
         let store = Store.shared
         let now = CACurrentMediaTime()
-        if now - lastInfoAt >= 1.25 { lastInfoAt = now; refreshInfo() }      // titles and status
+        // Status and names come from Claude's session files (2 Hz, no Apple Events);
+        // the AppleScript poll only maps windows to ttys and reads titles and tints.
+        if now - lastSessionsAt >= 0.5 { lastSessionsAt = now; refreshSessions() }
+        if now - lastInfoAt >= 3 { lastInfoAt = now; refreshInfo() }
         if now - lastKeepAt >= 5, let alive = Windows.allTerminalIDs() { lastKeepAt = now; store.keepOnly(windows: alive) }
 
         let tpids = Windows.pids
@@ -500,6 +504,7 @@ final class OverlayManager {
             self.info = map
             self.pollBegan = began
             var next = map.mapValues { (subtitle: TerminalScript.subtitle(from: $0.title), state: TerminalScript.state(title: $0.title, busy: $0.busy, prompt: $0.prompt)) }
+            self.overlaySessions(&next)
             // This poll takes about a second. Where the watch looked after it began,
             // the watch's answer is the newer one.
             for (id, at) in self.watchedAt where at > began {
@@ -512,14 +517,42 @@ final class OverlayManager {
         }
     }
 
+    // MARK: Claude sessions
+
+    private var sessions: [String: Session] = [:]       // by tty
+    private var lastSessionsAt: CFTimeInterval = 0
+    private var labeledSession: [Int: String] = [:]     // window -> session id its auto label was made for
+
+    func session(for id: Int) -> Session? { info[id]?.tty.flatMap { sessions[$0] } }
+
+    /// A window running a Claude session takes its status and name from the
+    /// session file: exact, live, and never another window's title.
+    private func overlaySessions(_ next: inout [Int: (subtitle: String, state: WorkState)]) {
+        for (id, i) in info {
+            guard let t = i.tty, let s = sessions[t] else { continue }
+            next[id] = (s.hasRealName ? s.name : TerminalScript.subtitle(from: i.title), s.state)
+        }
+    }
+
+    private func refreshSessions() {
+        let now = Sessions.byTTY { Procs.all() }
+        guard now != sessions else { return }
+        sessions = now
+        var next = parsed
+        overlaySessions(&next)
+        for (id, p) in next where parsed[id]?.state != p.state { noteState(id, p.state) }
+        parsed = next
+        autoLabel()
+    }
+
     /// The quick look at the flashing windows only: the full poll is too slow
-    /// to stop a flash on time.
+    /// to stop a flash on time. Windows with a session file don't need it.
     private func watchFlashing() {
-        guard !watching else { return }
+        let ids = haywireDirty.filter { session(for: $0) == nil }
+        guard !watching, !ids.isEmpty else { return }
         watching = true
         let began = CACurrentMediaTime()
-        let ids = Array(haywireDirty)
-        Backend.watch(ids) { [weak self] seen in
+        Backend.watch(Array(ids)) { [weak self] seen in
             guard let self else { return }
             self.watching = false
             // Failed, or a full poll that began later has already landed: drop it.
@@ -553,19 +586,31 @@ final class OverlayManager {
         guard store.auto else { return }
         var procs: Procs?
         var asks: [Namer.Ask] = []
+        // A new conversation in a window that was auto-labeled for an earlier one gets named again.
+        for (id, _) in info {
+            guard let s = session(for: id), s.hasRealName, let was = labeledSession[id], was != s.id,
+                  let g = store.group(forWindow: id), g.auto == true else { continue }
+            store.clearAutoLabel(window: id)
+            namerTried.remove(id)
+            Log.write("new session in \(id): label \(g.name) dropped for a fresh name")
+        }
         for (id, i) in info where store.group(forWindow: id) == nil && !store.isSkipped(id) && !naming.contains(id) {
             let st = parsed[id]?.state ?? .none
             guard st == .working || st == .yourTurn || st == .needsYou else { continue }
-            let task = TerminalScript.subtitle(from: i.title)
+            let s = session(for: id)
+            // A session still on its folder slug has nothing to say yet: wait for its real name.
+            if let s, !s.hasRealName { continue }
+            let task = s?.name ?? TerminalScript.subtitle(from: i.title)
             guard !task.isEmpty, task.caseInsensitiveCompare("Claude Code") != .orderedSame else { continue }
-            if procs == nil { procs = Procs.all() }
-            let cwd = i.tty.flatMap { procs?.cwd(tty: $0) }
+            if s == nil, procs == nil { procs = Procs.all() }
+            let cwd = s?.cwd ?? i.tty.flatMap { procs?.cwd(tty: $0) }
             if Namer.claude != nil && !namerTried.contains(id) {
-                let prompt = i.tty.flatMap { procs?.claudePid(tty: $0) }.flatMap { Namer.firstPrompt(claudePid: $0) }
-                asks.append(Namer.Ask(id: id, title: task, prompt: prompt, cwd: cwd))
+                let pid = s?.pid ?? i.tty.flatMap { procs?.claudePid(tty: $0) }
+                asks.append(Namer.Ask(id: id, title: task, prompt: pid.flatMap { Namer.firstPrompt(claudePid: $0) }, cwd: cwd))
                 continue
             }
-            guard let pick = TerminalScript.autoName(title: i.title, cwd: cwd, groups: store.groups) else { continue }
+            if let s { labeledSession[id] = s.id }
+            guard let pick = TerminalScript.autoName(title: s?.name ?? i.title, cwd: cwd, groups: store.groups) else { continue }
             store.label(window: id, name: pick.name, color: nil, auto: true)
             // A second "Placard ..." window turns "Placard Background" into "Placard".
             if let g = pick.shorten, let word = g.name.split(separator: " ").first.map(String.init),
@@ -587,8 +632,9 @@ final class OverlayManager {
             for a in asks where store.group(forWindow: a.id) == nil && !store.isSkipped(a.id) {
                 guard let p = picks[a.id] else { continue }   // no answer: the plain rules take it next poll
                 store.label(window: a.id, name: p.group, color: nil, auto: true)
-                if !p.task.isEmpty { store.setTask(p.task, forWindow: a.id) }
-                Log.write("auto-labeled \(a.id) as \(p.group): \(p.task)")
+                // The task line stays live (Claude's own session name); only a hand-typed task is stored.
+                if let s = self.session(for: a.id) { self.labeledSession[a.id] = s.id }
+                Log.write("auto-labeled \(a.id) as \(p.group) (\(a.title))")
             }
         }
     }
@@ -621,8 +667,16 @@ final class OverlayManager {
 
     private func wantsFlash(_ id: Int) -> Bool { Store.shared.flash && parsed[id]?.state == .needsYou }
 
+    /// Last time a cycle ended on a window that still waits.
+    private var lastCycleEnd: [Int: CFTimeInterval] = [:]
+    /// Between cycles a waiting window holds one still color: recoloring a whole
+    /// window at 16 fps for as long as a prompt waits kept WindowServer near a full core.
+    private static let reminderEvery: CFTimeInterval = 45
+    private static let holdColor = [40631, 2621, 6553]
+
     private func startHaywire(_ id: Int) {
         guard haywireRuns[id] == nil else { return }
+        if let end = lastCycleEnd[id], CACurrentMediaTime() - end < Self.reminderEvery { return }
         if haywireDirty.insert(id).inserted {
             Store.shared.setFlashing(id, true)
             Log.write("flash start \(id)")
@@ -631,11 +685,19 @@ final class OverlayManager {
         haywireRuns[id] = Backend.haywire(id) { [weak self] in
             guard let self else { return }
             self.haywireRuns[id] = nil
-            if !self.wantsFlash(id) { self.endHaywire(id) }
+            if !self.wantsFlash(id) { self.endHaywire(id); return }
+            self.lastCycleEnd[id] = CACurrentMediaTime()
+            Backend.restoreColors(id, bg: Self.holdColor) { [weak self] in
+                // The prompt cleared while the hold was on its way: put the window back again.
+                guard let self, !self.wantsFlash(id), !self.haywireDirty.contains(id) else { return }
+                self.haywireDirty.insert(id)
+                self.endHaywire(id)
+            }
         }
     }
 
     private func endHaywire(_ id: Int) {
+        lastCycleEnd[id] = nil
         guard haywireDirty.remove(id) != nil else { return }
         let store = Store.shared
         store.setFlashing(id, false)

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """End-to-end check of Christmas mode against the running Placard.
 
-Opens one small scratch Terminal window that imitates a Claude prompt (idle glyph
-in the title, "Esc to cancel" on screen), lets it flash, "answers" it, and times
+Opens one small scratch Terminal window that imitates a Claude session waiting on
+a prompt (its own ~/.claude/sessions/<pid>.json saying "waiting", the file Claude
+Code writes), lets it flash, "answers" it, and times
 how long the window takes to get its own colors back. Three rounds back to back,
 because a prompt that follows an answer within a second is what used to leave
 the text in a flash color.
@@ -18,23 +19,29 @@ LIMIT = 1.0
 ROUNDS = 3
 
 SCRATCH = r'''
-import os, sys, time
+import json, os, sys, time
 d = sys.argv[1]
-def title(s): sys.stdout.write("\033]0;" + s + "\007"); sys.stdout.flush()
+F = os.path.expanduser("~/.claude/sessions/%d.json" % os.getpid())
+def status(st):
+    tmp = F + ".tmp"
+    json.dump({"pid": os.getpid(), "sessionId": "placard-flash-test-%d" % os.getpid(), "cwd": d,
+               "kind": "interactive", "name": "Flash test", "status": st}, open(tmp, "w"))
+    os.replace(tmp, F)
 def there(n): return os.path.exists(os.path.join(d, n))
 def stamp(n): open(os.path.join(d, n), "w").write(repr(time.time()))
 n = 0
 while True:
     sys.stdout.write("\033[2J\033[H Run the test?\n  1. Yes\n  2. No\n\n Enter to select · Esc to cancel\n")
-    title("✳ Flash test")
+    status("waiting")
     stamp("asked%d" % n)
     while not there("answer%d" % n): time.sleep(0.005)
     sys.stdout.write("\033[2J\033[H working\n")
-    title("⠐ Flash test")
+    status("busy")
     stamp("t0_%d" % n)
     while not there("ask%d" % (n + 1)) and not there("quit"): time.sleep(0.005)
     if there("quit"): break
     n += 1
+os.remove(F)
 '''
 
 
@@ -59,9 +66,11 @@ def main():
     open(script, "w").write(SCRATCH)
     win = osa(f'''tell application "Terminal"
 set prev to id of front window
+set b to bounds of front window
 set newTab to do script "exec python3 {script} {d}"
 set w to id of front window
-set bounds of window id w to {{40, 60, 460, 300}}
+-- inside the front window's corner, so it opens on a display and Space you can see
+set bounds of window id w to {{(item 1 of b) + 40, (item 2 of b) + 60, (item 1 of b) + 460, (item 2 of b) + 300}}
 set index of window id prev to 1
 return w
 end tell''')
@@ -110,6 +119,11 @@ end tell''')
         open(os.path.join(d, "quit"), "w").close()
         time.sleep(0.6)
         osa(f'tell application "Terminal" to close window id {win}')
+        import glob, json
+        for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
+            try:
+                if json.load(open(f)).get("sessionId", "").startswith("placard-flash-test-"): os.remove(f)
+            except (OSError, ValueError): pass
     sys.exit(0 if ok else 1)
 
 

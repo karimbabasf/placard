@@ -153,6 +153,7 @@ struct Saved: Codable {
     var flashing: [Int]? = nil              // windows mid Christmas mode, so a killed Placard can put them back
     var flash: Bool? = nil                  // Christmas mode when an agent needs you (default on)
     var autoSkip: [String]? = nil           // windows whose label you removed: never auto-label again
+    var liveNames: Bool? = nil              // stored tasks and auto labels cleared once for live session names
     var appearance: String? = nil           // "loud" or "dark"; nil follows the system
 }
 
@@ -326,6 +327,28 @@ final class Store {
         pruneEmptyGroups()
         commit()
         return g
+    }
+
+    /// Drops an auto label so the window can be named again; unlike unlabel, it
+    /// does not mark the window as one you never want labeled.
+    func clearAutoLabel(window id: Int) {
+        saved.windows.removeValue(forKey: String(id))
+        saved.tasks?.removeValue(forKey: String(id))
+        pruneEmptyGroups()
+        commit()
+    }
+
+    /// Once, on the first launch with live names: tasks the old namer froze into
+    /// state.json and its auto labels go, so every agent window is named again.
+    func migrateToLiveNames() {
+        guard saved.liveNames != true else { return }
+        saved.tasks = nil
+        let autoGroups = Set(saved.groups.filter { $0.auto == true }.map(\.id))
+        saved.windows = saved.windows.filter { !autoGroups.contains($0.value) }
+        saved.liveNames = true
+        pruneEmptyGroups()
+        commit()
+        Log.write("migrated to live names: auto labels and stored tasks cleared")
     }
 
     func unlabel(window id: Int) {

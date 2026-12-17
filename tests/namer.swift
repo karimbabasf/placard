@@ -26,6 +26,6 @@ let req = Namer.request([.init(id: 7, title: "Terminal tab colors", prompt: "mak
                         groups: [(name: "Acme", tasks: ["login form fix"])], projects: ["placard", "acme"], notes: "# comment\nPlacard: terminal window labels\n")
 eq(req.contains("- Placard: terminal window labels"), true, "notes listed, comment skipped")
 eq(req.contains("- Acme: login form fix"), true, "open groups listed with tasks")
-eq(req.contains("id 7: title \"Terminal tab colors\", folder ~, first message"), true, "window line")
+eq(req.contains("id 7: agent's name for it \"Terminal tab colors\", folder ~, first message"), true, "window line")
 print(fails == 0 ? "all passed" : "\(fails) failed")
 exit(fails == 0 ? 0 : 1)

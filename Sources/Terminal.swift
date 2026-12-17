@@ -170,7 +170,8 @@ enum TerminalScript {
               end if
     """
 
-    /// Each window's id, title, busy flag and first-tab background color.
+    /// Each window's id, title, busy flag, first-tab background color and tty. It no
+    /// longer reads screen text: Claude's session files say when it waits on you.
     static func titles(_ completion: @escaping @MainActor ([Int: Info]) -> Void) {
         let src = """
         set T to character id 9
@@ -180,7 +181,7 @@ enum TerminalScript {
           repeat with w in windows
             try
               set n to name of w
-        \(promptCheck)
+              set flag to "0"
               set bg to background color of tab 1 of w
               set out to out & (id of w) & T & n & T & (item 1 of bg) & "," & (item 2 of bg) & "," & (item 3 of bg) & T & (busy of selected tab of w) & T & flag & T & (tty of selected tab of w) & NL
             end try

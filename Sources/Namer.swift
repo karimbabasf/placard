@@ -62,10 +62,13 @@ enum Namer {
 
     static let system = """
     You label terminal windows where AI coding agents work, so their owner can tell them apart at a glance.
-    For each window give:
-    - group: ONE word, the project or area the work belongs to. If the window belongs with an open group or a known project, use that name with its exact spelling. Windows on the same project share a group. Coin a new one-word name only when nothing fits, and prefer a project name over a generic word like Fix, Bug or Task.
-    - task: at most three words saying what this window is doing, lowercase, no punctuation. Example: "login form fix".
-    Reply with JSON only, no prose: {"windows":[{"id":1,"group":"Name","task":"three word task"}]}
+    Each window comes with the agent's own name for its conversation (the most reliable clue), the folder it runs in, and the first message typed into it.
+    Give each window a group: ONE word naming the project or product the work is for.
+    - If it belongs with an open group or a known project, use that exact name. Windows on the same project share a group.
+    - A known project's notes say what it covers: a task about a person, client or tool that a note mentions goes to that project.
+    - The folder is strong evidence when it is a project folder; the home folder says nothing.
+    - A known project or open group name always wins. Otherwise never a person's name and never a filler word (Task, Fix, Bug, Misc, Question, Work): coin a short topic noun from the work itself (Mail, Hardware, Shopping).
+    Reply with JSON only, no prose: {"windows":[{"id":1,"group":"Name"}]}
     """
 
     static func request(_ asks: [Ask], groups: [(name: String, tasks: [String])], projects: [String], notes: String) -> String {
@@ -79,7 +82,7 @@ enum Namer {
         }
         s += "Windows to label:\n"
         for a in asks {
-            s += "- id \(a.id): title \"\(a.title)\""
+            s += "- id \(a.id): agent's name for it \"\(a.title)\""
             if let c = a.cwd { s += ", folder " + (c as NSString).abbreviatingWithTildeInPath }
             if let p = a.prompt { s += ", first message \"\(p)\"" }
             s += "\n"
