@@ -10,7 +10,8 @@ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 \
   Sources/*.swift -o "$APP/Contents/MacOS/Placard"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp -R Resources/Fonts "$APP/Contents/Resources/Fonts"
-codesign --force --sign - "$APP" >/dev/null
+# A steady signing identity (its name in a local .sign file) keeps macOS from asking about Terminal after every build.
+codesign --force --sign "$(cat .sign 2>/dev/null || echo -)" "$APP" >/dev/null
 echo "built $APP"
 if [ "$1" = "--install" ]; then
   pkill -x Placard 2>/dev/null || true

@@ -1,7 +1,7 @@
-// run: tests/run-grouping.sh
+// run: tests/run.sh grouping
 import Foundation
 
-func g(_ name: String, auto: Bool = false) -> Group { Group(id: UUID(), name: name, color: 0, auto: auto ? true : nil) }
+func g(_ name: String, auto: Bool = false) -> Group { Group(id: UUID(), name: name, auto: auto ? true : nil) }
 let projects = ["acme", "placard", "orbit", "Harbor"]
 var fails = 0
 func check(_ title: String, cwd: String? = nil, _ groups: [Group], _ want: String, shorten: Bool = false) {

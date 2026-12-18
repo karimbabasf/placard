@@ -5,9 +5,8 @@ import Darwin
 /// Terminals other than Terminal.app (Ghostty, iTerm2, WezTerm, kitty, ...).
 ///
 /// They have no shared scripting interface, so Placard reads them through
-/// Accessibility (titles, screen text, raise, move) and paints them with escape
-/// codes written to their ttys: OSC 11 sets the background, OSC 10 the text,
-/// OSC 111 and 110 put the theme's own colors back. Window to tty comes from the
+/// Accessibility (titles, raise, move) and paints them with escape codes written
+/// to their ttys: OSC 11 and 10 set background and text, OSC 111 and 110 reset them. Window to tty comes from the
 /// app's AppleScript where it has one (Ghostty, iTerm2), else from the process
 /// tree when the app has a single window.
 enum Others {
@@ -22,7 +21,6 @@ enum Others {
         let bundle: String
         var title: String
         var ttys: [String]
-        var prompt: Bool
     }
 
     /// Last poll, by CoreGraphics window id. Behind a lock, never `queue.sync`:
@@ -50,7 +48,7 @@ enum Others {
 
     // MARK: reading
 
-    /// Title, busy flag, prompt flag and ttys of every window of every running
+    /// Title, busy flag and ttys of every window of every running
     /// non-Terminal terminal. Runs on `queue`; completion on the main actor.
     static func poll(_ completion: @escaping @MainActor ([Int: TerminalScript.Info]) -> Void) {
         let apps = Windows.apps.filter { $0.bundleIdentifier != Windows.bundleID }
@@ -65,12 +63,12 @@ enum Others {
                 let wins = axWindows(pid)
                 if wins.isEmpty {
                     // No Accessibility: on-screen windows front to back, titled and
-                    // matched to the app's own list by order. No screen text, so no flash.
+                    // matched to the app's own list by order.
                     let cg = cgWindows(pid)
                     for (i, id) in cg.enumerated() {
                         let s = i < scripted.count && scripted.count == cg.count ? scripted[i] : nil
                         let ttys = s?.ttys ?? (cg.count == 1 ? procs.ttys(under: pid) : [])
-                        next[id] = Win(id: id, pid: pid, bundle: bundle, title: s?.title ?? "", ttys: ttys, prompt: false)
+                        next[id] = Win(id: id, pid: pid, bundle: bundle, title: s?.title ?? "", ttys: ttys)
                     }
                     continue
                 }
@@ -78,31 +76,16 @@ enum Others {
                 let fallback = wins.count == 1 ? procs.ttys(under: pid) : []
                 for w in wins {
                     let ttys = ttyMap[w.id] ?? fallback
-                    let prompt = w.title.unicodeScalars.contains(TerminalScript.idleGlyph) && screenText(w.el).contains(where: Prompts.isClaudePrompt)
-                    next[w.id] = Win(id: w.id, pid: pid, bundle: bundle, title: w.title, ttys: ttys, prompt: prompt)
+                    next[w.id] = Win(id: w.id, pid: pid, bundle: bundle, title: w.title, ttys: ttys)
                 }
             }
             known = next
             var out: [Int: TerminalScript.Info] = [:]
             for (id, w) in next {
                 let busy = w.ttys.contains { procs.busy(tty: $0) }
-                out[id] = TerminalScript.Info(title: w.title, bg: currentBackground(w), busy: busy, prompt: w.prompt, tty: w.ttys.first)
+                out[id] = TerminalScript.Info(title: w.title, bg: currentBackground(w), busy: busy, ttys: w.ttys)
             }
             Task { @MainActor in completion(out) }
-        }
-    }
-
-    /// The quick look that stops a flash: title and prompt flag of these windows only.
-    static func watch(_ ids: [Int], _ completion: @escaping @Sendable ([Int: (title: String, prompt: Bool)]) -> Void) {
-        queue.async {
-            var out: [Int: (title: String, prompt: Bool)] = [:]
-            for id in ids {
-                guard let w = known[id], let el = element(pid: w.pid, id: id) else { continue }
-                let title = string(el, kAXTitleAttribute) ?? w.title
-                let prompt = title.unicodeScalars.contains(TerminalScript.idleGlyph) && screenText(el).contains(where: Prompts.isClaudePrompt)
-                out[id] = (title, prompt)
-            }
-            completion(out)
         }
     }
 
@@ -188,56 +171,22 @@ enum Others {
     private static func osc(_ code: Int, _ rgb: [Int]) -> String {
         String(format: "\u{1b}]%d;rgb:%04x/%04x/%04x\u{1b}\\", code, rgb[0] & 0xffff, rgb[1] & 0xffff, rgb[2] & 0xffff)
     }
-    private static let resetBackground = "\u{1b}]111\u{1b}\\"
-    private static let resetText = "\u{1b}]110\u{1b}\\"
 
-    static func setBackground(_ id: Int, _ rgb: [Int]) {
-        guard rgb.count == 3 else { return }
+    static func flip(_ id: Int, white: Bool) {
+        let w = [0xffff, 0xffff, 0xffff], k = [0, 0, 0]
         queue.async {
-            guard let w = known[id] else { return }
-            for t in w.ttys where painted[t] != rgb {
-                TTY.write(t, osc(11, rgb))
-                painted[t] = rgb
+            for t in known[id]?.ttys ?? [] {
+                TTY.write(t, osc(11, white ? w : k) + osc(10, white ? k : w))
+                painted[t] = white ? w : k
             }
         }
     }
 
-    /// Theme colors back: the escape code reset, not a guessed color.
-    static func resetColors(_ id: Int, bg: [Int]?, completion: (@MainActor () -> Void)? = nil) {
+    /// The theme's own colors back: the escape code reset, not a guessed color.
+    static func unflip(_ id: Int) {
         queue.async {
-            if let w = known[id] {
-                for t in w.ttys {
-                    if let bg, bg.count == 3, bg != base(w) { TTY.write(t, resetText + osc(11, bg)); painted[t] = bg }
-                    else { TTY.write(t, resetText + resetBackground); painted[t] = nil }
-                }
-            }
-            if let completion { Task { @MainActor in completion() } }
+            for t in known[id]?.ttys ?? [] { TTY.write(t, "\u{1b}]111\u{1b}\\\u{1b}]110\u{1b}\\"); painted[t] = nil }
         }
-    }
-
-    final class Flash: FlashRun, @unchecked Sendable {
-        private let lock = NSLock()
-        private var cancelled_ = false
-        var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled_ }
-        func cancel() { lock.lock(); cancelled_ = true; lock.unlock() }
-    }
-
-    /// Same Christmas cycle as Terminal's, written straight to the window's ttys.
-    static func haywire(_ id: Int, done: @escaping @MainActor () -> Void) -> FlashRun {
-        let flash = Flash()
-        let ttys = known[id]?.ttys ?? []
-        DispatchQueue.global(qos: .userInitiated).async {
-            outer: for _ in 0..<2 {
-                for f in TerminalScript.christmas {
-                    if flash.cancelled { break outer }
-                    for t in ttys { TTY.write(t, osc(11, f.0) + osc(10, f.1)) }
-                    usleep(125_000)
-                }
-            }
-            queue.async { for t in ttys { painted[t] = nil } }
-            Task { @MainActor in done() }
-        }
-        return flash
     }
 
     // MARK: windows
@@ -307,28 +256,6 @@ enum Others {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, attr as CFString, &v) == .success else { return nil }
         return v as? String
-    }
-
-    /// The tail of every terminal surface's visible text in a window (splits
-    /// give several). Terminals expose it as an AXTextArea value.
-    private static func screenText(_ window: AXUIElement) -> [String] {
-        var out: [String] = []
-        var queue: [(AXUIElement, Int)] = [(window, 0)]
-        var seen = 0
-        while !queue.isEmpty && seen < 300 {
-            let (el, depth) = queue.removeFirst()
-            seen += 1
-            if string(el, kAXRoleAttribute) == (kAXTextAreaRole as String), let text = string(el, kAXValueAttribute) {
-                out.append(String(text.suffix(3000)))
-                continue
-            }
-            guard depth < 10 else { continue }
-            var v: CFTypeRef?
-            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &v) == .success, let kids = v as? [AXUIElement] {
-                queue.append(contentsOf: kids.map { ($0, depth + 1) })
-            }
-        }
-        return out
     }
 
     // MARK: window to tty
@@ -423,14 +350,6 @@ enum Others {
 @_silgen_name("_AXUIElementGetWindow")
 private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
 
-protocol FlashRun: AnyObject { func cancel() }
-extension TerminalScript.Flash: FlashRun {}
-
-enum Prompts {
-    static let markers = ["Do you want to", "Would you like to proceed", "Enter to select", "Esc to cancel"]
-    static func isClaudePrompt(_ text: String) -> Bool { markers.contains { text.contains($0) } }
-}
-
 /// Writes escape codes to a tty: the terminal on its other end paints them.
 enum TTY {
     static let queue = DispatchQueue(label: "placard.tty")
@@ -522,36 +441,15 @@ struct Procs {
 /// everything else through `Others`.
 @MainActor
 enum Backend {
-    private final class Merge {
-        var map: [Int: TerminalScript.Info] = [:]
-        var left = 2
-    }
-
-    static func titles(_ completion: @escaping @MainActor ([Int: TerminalScript.Info]) -> Void) {
-        let m = Merge()
-        let land: @MainActor ([Int: TerminalScript.Info]) -> Void = { part in
-            m.map.merge(part) { a, _ in a }
-            m.left -= 1
-            if m.left == 0 { completion(m.map) }
-        }
-        TerminalScript.titles(land)
-        Others.poll(land)
-    }
-
-    /// nil when Terminal's script failed; windows that closed are absent.
-    static func watch(_ ids: [Int], _ completion: @escaping @MainActor ([Int: (title: String, prompt: Bool)]?) -> Void) {
-        let other = ids.filter(Others.isOther)
-        let term = ids.filter { !Others.isOther($0) }
-        Others.watch(other) { seen in
-            Task { @MainActor in
-                guard !term.isEmpty else { completion(seen); return }
-                TerminalScript.watch(term) { t in completion(t.map { $0.merging(seen) { a, _ in a } }) }
-            }
+    /// Every terminal window; nil when Terminal did not answer.
+    static func titles(_ completion: @escaping @MainActor ([Int: TerminalScript.Info]?) -> Void) {
+        TerminalScript.titles { term in
+            Others.poll { other in completion(term.map { $0.merging(other) { a, _ in a } }) }
         }
     }
 
-    static func raise(_ ids: [Int]) {
-        TerminalScript.raise(ids.filter { !Others.isOther($0) })
+    static func raise(_ ids: [Int], tty: String? = nil) {
+        TerminalScript.raise(ids.filter { !Others.isOther($0) }, tty: tty)
         let other = ids.filter(Others.isOther)
         if !other.isEmpty { Others.raise(other) }
     }
@@ -563,22 +461,18 @@ enum Backend {
         if !other.isEmpty { Others.setBounds(other) }
     }
 
-    static func setBackground(_ id: Int, _ rgb: [Int]) {
-        Others.isOther(id) ? Others.setBackground(id, rgb) : TerminalScript.setBackground(id, rgb)
+    static func flip(_ id: Int, white: Bool) {
+        Others.isOther(id) ? Others.flip(id, white: white) : TerminalScript.flip(id, white: white)
     }
 
-    /// Back to the window's own background, the one it had before Placard.
-    static func resetBackground(_ id: Int, _ original: [Int]) {
-        Others.isOther(id) ? Others.resetColors(id, bg: nil) : TerminalScript.setBackground(id, original)
+    /// Back to the colors the window had before Placard reversed it.
+    static func unflip(_ id: Int, _ own: [Int]) {
+        Others.isOther(id) ? Others.unflip(id) : TerminalScript.unflip(id, own)
     }
 
-    static func haywire(_ id: Int, done: @escaping @MainActor () -> Void) -> FlashRun {
-        Others.isOther(id) ? Others.haywire(id, done: done) : TerminalScript.haywire(id, done: done)
-    }
-
-    static func restoreColors(_ id: Int, bg: [Int]?, completion: @escaping @MainActor () -> Void) {
-        if Others.isOther(id) { Others.resetColors(id, bg: bg, completion: completion) }
-        else { TerminalScript.restoreColors(id, bg: bg) { _ in completion() } }
+    /// Only Terminal.app lets a name stand in for the program's own title.
+    static func setTitle(_ id: Int, _ name: String?) {
+        if !Others.isOther(id) { TerminalScript.setTitle(id, name) }
     }
 
     static func window(forTTY tty: String, _ completion: @escaping @MainActor (Int?) -> Void) {

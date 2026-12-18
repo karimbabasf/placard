@@ -1,4 +1,4 @@
-// run: tests/run-sessions.sh
+// run: tests/run.sh sessions
 import Foundation
 
 var fails = 0
@@ -20,6 +20,13 @@ eq(Session.parse(json(10, "idle", "probe-7d"))!.hasRealName, false, "folder slug
 eq(Session.parse(json(10, "idle", "placard-3f"))!.hasRealName, false, "slug with project name is a placeholder")
 eq(Session.parse(json(10, "idle", "Probe file touch"))!.hasRealName, true, "real name")
 eq(Session.parse(json(10, "idle", "fix-the-bug"))!.hasRealName, true, "hyphenated words without hex tail are real")
+func named(_ name: String, _ source: String) -> Session {
+    Session.parse(Data("{\"pid\":10,\"sessionId\":\"s\",\"name\":\"\(name)\",\"nameSource\":\"\(source)\",\"status\":\"waiting\",\"statusUpdatedAt\":1797616119671}".utf8))!
+}
+eq(named("\(Session.host)-shimmering-corbato", "").hasRealName, false, "remote control name with this Mac's name is a placeholder")
+eq(named("Karim's folder", "derived").hasRealName, false, "derived names are placeholders")
+eq(named("\(Session.host)-menu-bug", "auto").hasRealName, true, "a name Claude chose is real")
+eq(Int(named("x", "auto").since.timeIntervalSince1970), 1797616119, "status time read from milliseconds")
 
 // byTTY on a scratch folder, with this process standing in as the live session.
 let dir = NSTemporaryDirectory() + "placard-sessions-\(getpid())"

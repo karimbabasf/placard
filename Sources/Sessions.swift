@@ -10,6 +10,8 @@ struct Session: Equatable {
     let status: String      // "idle", "busy", "waiting"
     let name: String
     let cwd: String
+    var source = ""         // where the name came from: "derived" is a placeholder
+    var since = Date.distantPast   // when the status last changed
     var tty: String? = nil
 
     var state: WorkState {
@@ -20,11 +22,17 @@ struct Session: Equatable {
         }
     }
 
-    /// Claude starts a session with a folder slug ("placard-3f") and swaps in a
-    /// real name after the first exchange: the slug says nothing about the work.
+    /// Claude starts a session with a placeholder ("placard-3f", or with remote
+    /// control "<this Mac>-shimmering-corbato") and swaps in a real name after the
+    /// first exchange. A placeholder says nothing about the work.
     var hasRealName: Bool {
-        !name.isEmpty && name.range(of: "^[a-z0-9._-]+-[0-9a-f]{2}$", options: .regularExpression) == nil
+        if name.isEmpty || source == "derived" { return false }
+        if source == "auto" { return true }
+        let slug = name.range(of: "^[a-z0-9._-]+$", options: .regularExpression) != nil
+        if slug && name.hasPrefix(Self.host + "-") { return false }
+        return name.range(of: "^[a-z0-9._-]+-[0-9a-f]{2}$", options: .regularExpression) == nil
     }
+    static let host = (ProcessInfo.processInfo.hostName.split(separator: ".").first.map(String.init) ?? "mac").lowercased()
 
     static func parse(_ data: Data) -> Session? {
         guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -32,7 +40,8 @@ struct Session: Equatable {
               (j["kind"] as? String ?? "interactive") == "interactive" else { return nil }
         return Session(pid: pid, id: id, status: j["status"] as? String ?? "idle",
                        name: (j["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-                       cwd: j["cwd"] as? String ?? "")
+                       cwd: j["cwd"] as? String ?? "", source: j["nameSource"] as? String ?? "",
+                       since: (j["statusUpdatedAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .distantPast)
     }
 }
 

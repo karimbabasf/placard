@@ -1,4 +1,4 @@
-// run: tests/run-namer.sh
+// run: tests/run.sh namer
 import Foundation
 
 var fails = 0
