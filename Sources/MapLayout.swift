@@ -3,16 +3,17 @@ import CoreGraphics
 /// Where everything goes on the map: your screens in miniature, a tile per
 /// terminal window, and a shelf for windows you could not see or click there.
 struct MapLayout: Equatable {
-    enum Corner: CaseIterable { case topLeft, bottomLeft, bottomRight, topRight }
-    struct Tile: Equatable { let id: Int; let rect: CGRect; let corner: Corner; let z: Int }
+    /// `text` is the part of the tile no other window covers, where its words are centered.
+    struct Tile: Equatable { let id: Int; let rect: CGRect; let text: CGRect; let z: Int; let lifted: Bool }
 
     var size = CGSize.zero
     var screens: [CGRect] = []
     var tiles: [Tile] = []
     var shelf: [Int] = []
 
-    static let label = CGSize(width: 190, height: 52)   // room a name and its status need, in map points
-    static let gap: CGFloat = 4
+    static let label = CGSize(width: 130, height: 48)   // the least room a name and its status need, in map points
+    static let inset: CGFloat = 8                       // screen edge to tile, and half of it on each side between tiles
+    static let between: CGFloat = 20                    // from one screen to the next
 
     /// `windows` run front to back in CoreGraphics coordinates; `away` are on another Space or minimized.
     static func make(screens: [CGRect], windows: [(id: Int, frame: CGRect)], away: [Int], fit: CGSize) -> MapLayout {
@@ -20,52 +21,80 @@ struct MapLayout: Equatable {
         out.shelf = away
         // Screens without a terminal only make the rest smaller.
         let used = screens.filter { s in windows.contains { overlap($0.frame, s) > 0 } }
-        let shown = used.isEmpty ? Array(screens.prefix(1)) : used
+        let shown = (used.isEmpty ? Array(screens.prefix(1)) : used).sorted { ($0.minX, $0.minY) < ($1.minX, $1.minY) }
         guard let first = shown.first else { return out }
         let all = shown.dropFirst().reduce(first) { $0.union($1) }
         guard all.width > 0, all.height > 0 else { return out }
-        let k = min(fit.width / all.width, fit.height / all.height)
-        func map(_ r: CGRect) -> CGRect {
-            CGRect(x: (r.minX - all.minX) * k, y: (r.minY - all.minY) * k, width: r.width * k, height: r.height * k)
+        // Screens keep their real arrangement, pushed apart by a fixed gap.
+        func rank(_ v: CGFloat, _ ends: [CGFloat]) -> CGFloat { CGFloat(ends.filter { $0 <= v + 1 }.count) }
+        let cols = shown.map { rank($0.minX, shown.map(\.maxX)) }, rows = shown.map { rank($0.minY, shown.map(\.maxY)) }
+        let k = min((fit.width - between * cols.max()!) / all.width, (fit.height - between * rows.max()!) / all.height)
+        guard k > 0 else { return out }
+        out.screens = shown.indices.map { i in
+            CGRect(x: (shown[i].minX - all.minX) * k + cols[i] * between, y: (shown[i].minY - all.minY) * k + rows[i] * between,
+                   width: shown[i].width * k, height: shown[i].height * k)
         }
-        out.size = CGSize(width: all.width * k, height: all.height * k)
-        out.screens = shown.map { map($0).insetBy(dx: shown.count > 1 ? gap / 2 : 0, dy: 0) }
+        let bounds = out.screens.reduce(out.screens[0]) { $0.union($1) }
+        out.size = bounds.size
 
+        // Edges a few points apart on the desk become one line on the map.
+        let xs = snap(shown.flatMap { [$0.minX, $0.maxX] }, windows.flatMap { [$0.frame.minX, $0.frame.maxX] })
+        let ys = snap(shown.flatMap { [$0.minY, $0.maxY] }, windows.flatMap { [$0.frame.minY, $0.frame.maxY] })
         var front: [CGRect] = []
         for (i, w) in windows.enumerated() {
-            let r = map(w.frame).intersection(CGRect(origin: .zero, size: out.size)).insetBy(dx: gap / 2, dy: gap / 2)
-            // Text that would sit under a window in front moves to the clearest corner.
-            let best = r.isNull ? nil : Corner.allCases.map { c in (c, hidden(labelRect(c, in: r), behind: front)) }.min { $0.1 < $1.1 }
-            if let best, best.1 < 0.35 {
-                out.tiles.append(Tile(id: w.id, rect: r, corner: best.0, z: windows.count - i))
+            let f = w.frame
+            guard let n = shown.indices.max(by: { overlap(f, shown[$0]) < overlap(f, shown[$1]) }), overlap(f, shown[n]) > 0 else { out.shelf.append(w.id); continue }
+            let x0 = xs[f.minX] ?? f.minX, x1 = xs[f.maxX] ?? f.maxX, y0 = ys[f.minY] ?? f.minY, y1 = ys[f.maxY] ?? f.maxY
+            let on = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0).intersection(shown[n])
+            let well = out.screens[n].insetBy(dx: inset / 2, dy: inset / 2)
+            let kx = well.width / shown[n].width, ky = well.height / shown[n].height
+            let r = CGRect(x: well.minX + (on.minX - shown[n].minX) * kx, y: well.minY + (on.minY - shown[n].minY) * ky,
+                           width: on.width * kx, height: on.height * ky).insetBy(dx: inset / 2, dy: inset / 2)
+            if !r.isNull, let text = clear(r, behind: front) {
+                out.tiles.append(Tile(id: w.id, rect: r, text: text, z: windows.count - i, lifted: false))
                 front.append(r)
             } else {
                 out.shelf.append(w.id)
             }
         }
+        // Only a tile lying on another one casts a shadow.
+        out.tiles = out.tiles.enumerated().map { i, t in
+            Tile(id: t.id, rect: t.rect, text: t.text, z: t.z, lifted: out.tiles[(i + 1)...].contains { overlap($0.rect, t.rect) > 1 })
+        }
         return out
     }
 
-    static func labelRect(_ c: Corner, in r: CGRect) -> CGRect {
-        let w = min(label.width, r.width), h = min(label.height, r.height)
-        return CGRect(x: c == .topLeft || c == .bottomLeft ? r.minX : r.maxX - w,
-                      y: c == .topLeft || c == .topRight ? r.minY : r.maxY - h, width: w, height: h)
+    /// Pulls every value within 24 points of an anchor, or of an earlier value, onto it.
+    static func snap(_ anchors: [CGFloat], _ values: [CGFloat]) -> [CGFloat: CGFloat] {
+        var lines = anchors, out: [CGFloat: CGFloat] = [:]
+        for v in values.sorted() {
+            if let l = lines.min(by: { abs($0 - v) < abs($1 - v) }), abs(l - v) <= 24 { out[v] = l } else { lines.append(v); out[v] = v }
+        }
+        return out
     }
 
-    /// Share of `r` covered by the rects in front, sampled on a grid so overlaps never count twice.
-    static func hidden(_ r: CGRect, behind front: [CGRect]) -> Double {
-        guard r.width > 0, r.height > 0 else { return 1 }
-        var n = 0
-        for i in 0..<8 { for j in 0..<4 {
-            let p = CGPoint(x: r.minX + r.width * (Double(i) + 0.5) / 8, y: r.minY + r.height * (Double(j) + 0.5) / 4)
-            if front.contains(where: { $0.contains(p) }) { n += 1 }
-        } }
-        return Double(n) / 32
+    /// The best uncovered rectangle of `r`, or nil when a name would not fit in any.
+    static func clear(_ r: CGRect, behind front: [CGRect]) -> CGRect? {
+        var free = [r]
+        for f in front where overlap(f, r) > 0 {
+            free = free.flatMap { a -> [CGRect] in
+                guard overlap(a, f) > 0 else { return [a] }
+                // CGRect hides a negative width, so each side is checked before it is cut.
+                var sides: [CGRect] = []
+                if f.minX > a.minX { sides.append(CGRect(x: a.minX, y: a.minY, width: f.minX - a.minX, height: a.height)) }
+                if f.maxX < a.maxX { sides.append(CGRect(x: f.maxX, y: a.minY, width: a.maxX - f.maxX, height: a.height)) }
+                if f.minY > a.minY { sides.append(CGRect(x: a.minX, y: a.minY, width: a.width, height: f.minY - a.minY)) }
+                if f.maxY < a.maxY { sides.append(CGRect(x: a.minX, y: f.maxY, width: a.width, height: a.maxY - f.maxY)) }
+                return sides
+            }.filter { $0.width >= label.width && $0.height >= label.height }
+            free = Array(free.sorted { $0.width * $0.height > $1.width * $1.height }.prefix(32))
+        }
+        return free.filter { $0.width >= label.width && $0.height >= label.height }.max { $0.width * $0.height < $1.width * $1.height }
     }
 
     private static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
         let r = a.intersection(b)
-        return r.isNull ? 0 : r.width * r.height
+        return r.isNull ? 0 : max(0, r.width) * max(0, r.height)
     }
 
     enum Direction { case left, right, up, down }

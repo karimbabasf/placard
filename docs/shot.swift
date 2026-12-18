@@ -4,20 +4,21 @@ import SwiftUI
 @MainActor func shot(_ path: String) {
     for f in ["Resources/Fonts/Geist-Medium.ttf"] { CTFontManagerRegisterFontsForURL(URL(fileURLWithPath: f) as CFURL, .process, nil) }
     let now = Date()
-    let rows: [(String, WorkState, Double, CGRect)] = [
-        ("Checkout bug", .needsYou, 250, CGRect(x: 700, y: 300, width: 820, height: 520)),
-        ("Rewrite the import job", .working, 130, CGRect(x: 40, y: 50, width: 1000, height: 560)),
-        ("Pricing page copy", .yourTurn, 500, CGRect(x: 1180, y: 60, width: 820, height: 500)),
-        ("Release notes", .yourTurn, 4000, CGRect(x: 80, y: 560, width: 860, height: 540)),
-        ("npm run dev", .running, 0, CGRect(x: 1240, y: 600, width: 760, height: 500)),
-        ("Read the API docs", .yourTurn, 90_000, CGRect(x: 1300, y: 80, width: 600, height: 400)),
+    let rows: [(String, WorkState, Double, CGRect, String)] = [
+        ("Checkout bug", .needsYou, 250, CGRect(x: 2060, y: 0, width: 1020, height: 560), "Run npm run db:migrate"),
+        ("Rewrite the import job", .working, 130, CGRect(x: 0, y: 0, width: 2048, height: 1122), "The parser is done. Moving the old rows over now, then I'll run the whole suite against a copy of production."),
+        ("Pricing page copy", .yourTurn, 500, CGRect(x: 3086, y: 0, width: 1010, height: 1122), "Three headlines to pick from. I'd go with the second, it says the price."),
+        ("Release notes", .yourTurn, 4000, CGRect(x: 2061, y: 566, width: 1020, height: 556), "Draft is in CHANGELOG.md, nothing is published."),
+        ("Read the API docs", .yourTurn, 90_000, CGRect(x: 200, y: 180, width: 900, height: 700), ""),
+        ("Fix the flaky test", .working, 30, CGRect(x: 300, y: 280, width: 900, height: 700), ""),
     ]
     let m = MapModel()
-    m.layout = .make(screens: [CGRect(x: 0, y: 0, width: 2048, height: 1152)], windows: rows.enumerated().map { ($0.offset, $0.element.3) }, away: [], fit: CGSize(width: 1000, height: 560))
-    m.items = Dictionary(uniqueKeysWithValues: rows.enumerated().map { i, r in (i, MapItem(id: i, name: r.0, state: r.1, since: r.2 > 0 ? now.addingTimeInterval(-r.2) : nil)) })
+    let z = [0, 1, 2, 3, 4, 5]
+    m.layout = .make(screens: [CGRect(x: 0, y: 0, width: 2048, height: 1122), CGRect(x: 2048, y: 0, width: 2048, height: 1122)], windows: z.map { ($0, rows[$0].3) }, away: [], fit: CGSize(width: 1400, height: 640))
+    m.items = Dictionary(uniqueKeysWithValues: rows.enumerated().map { i, r in (i, MapItem(id: i, name: r.0, state: r.1, since: now.addingTimeInterval(-r.2), line: r.4.isEmpty ? nil : r.4)) })
     m.selected = CommandLine.arguments.count > 2 ? Int(CommandLine.arguments[2]) : 1
     m.shown = true
-    let r = ImageRenderer(content: MapView(model: m).background(LinearGradient(colors: [Color(hex: 0x4C5257), Color(hex: 0x8C7460), Color(hex: 0x4A3D36)], startPoint: .top, endPoint: .bottom)))
+    let r = ImageRenderer(content: MapView(model: m).frame(width: 1640, height: 820).background(LinearGradient(colors: [Color(hex: 0x4C5257), Color(hex: 0x8C7460), Color(hex: 0x4A3D36)], startPoint: .top, endPoint: .bottom)))
     r.scale = 2
     let rep = NSBitmapImageRep(cgImage: r.cgImage!)
     try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))

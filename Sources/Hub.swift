@@ -8,6 +8,7 @@ struct MapItem: Identifiable, Equatable {
     var state: WorkState
     var since: Date?
     var tty: String?
+    var line: String? = nil        // what the session last said, or asks for
 
     var status: String {
         let word = switch state {
@@ -67,6 +68,7 @@ final class Hub {
         // A session that just began waiting needs a fresh color reading before it is flipped.
         let begins = now.contains { $0.value.state == .needsYou && sessions[$0.key]?.state != .needsYou }
         sessions = now
+        readLastWords()
         tries = tries.filter { now[$0.key] != nil }
         let placed = Set(info.values.flatMap(\.ttys))
         let lost = now.keys.filter { !placed.contains($0) && tries[$0, default: 0] < 3 }
@@ -112,7 +114,17 @@ final class Hub {
         let title = i.map { TerminalScript.subtitle(from: $0.title) } ?? ""
         let name = store.task(forWindow: id) ?? (s.map { $0.hasRealName ? $0.name : "New session" }) ?? (title.isEmpty ? "Terminal" : title)
         return MapItem(id: id, name: name, project: store.group(forWindow: id)?.name,
-                       state: s?.state ?? (i?.busy == true ? .running : .none), since: s?.since, tty: s?.tty)
+                       state: s?.state ?? (i?.busy == true ? .running : .none), since: s?.since, tty: s?.tty, line: s.flatMap { lines[$0.id] })
+    }
+
+    private var lines: [String: String] = [:]           // by session
+    /// Reads the end of transcripts that changed, when a session changes state: ready before the map opens.
+    private func readLastWords() {
+        LastWords.read(Array(sessions.values)) { [weak self] in
+            guard let self, $0 != lines else { return }
+            lines = $0
+            onChange?()
+        }
     }
 
     var waiting: [MapItem] { info.keys.map(item).filter { $0.state == .needsYou }.sorted(by: MapItem.order) }

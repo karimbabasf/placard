@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         hub.onChange = { [weak self] in
             self?.showCount()
-            if self?.map.model.shown == true { self?.map.refresh() }
+            if self?.map.model.settled == true { self?.map.refresh() }
         }
         map.onToggle = { [weak self] on in self?.statusItem.button?.highlight(on) }
         Store.shared.onChange = { [weak self] in self?.hub.flip() }

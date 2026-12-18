@@ -11,7 +11,7 @@ Ten Claude Code windows open and no idea which one wants you? Press one key: eve
 
 ## What it does
 
-- **The map.** Your screens in miniature, a tile per terminal window, with the agent's own name for its task and how long it has been working or waiting. Windows you can't see (covered, minimized, on another Space) sit in a row underneath. Pick one and it comes forward.
+- **The map.** Your screens in miniature, a tile per terminal window, with the agent's own name for its task, how long it has been working or waiting, and the last thing it said or the thing it asks to do. Windows you can't see (covered, minimized, on another Space) sit in a bar underneath. Pick one and it comes forward.
 - **Waiting windows flip.** When an agent stops on a permission prompt, its window turns white with black letters until you answer, and so does its tile. The menu bar counts them: `2 waiting`, or `All clear`.
 - **Next.** One key goes to the window that has waited longest.
 - **Projects.** Each agent window is sorted into a project by itself. One key arranges a project's windows side by side, the same key puts them back.
@@ -70,6 +70,7 @@ Then make Ink the default in Terminal's settings, and pick it with `/theme` in C
 ## How it works
 
 - **Claude sessions are read from their files.** Claude Code keeps `~/.claude/sessions/<pid>.json` for every running session: status (`busy`, `idle`, `waiting`), folder and live name. Placard looks at them once a second and maps each to its window by tty.
+- **Last words come from transcripts.** When a session changes state, Placard reads the end of its transcript under `~/.claude/projects`. They are shown, never stored or sent.
 - **Terminal is asked rarely.** One `osascript` call reads windows, ttys and colors when the map opens or an unknown session appears. Window positions come from the window server, only while the map is up.
 - **Projects come from Claude.** Once a session has its real name, the `claude` CLI (your own plan, Haiku, tools and hooks off) picks one word for it from the name, the folder, your first message and the projects already open. Without the CLI, plain rules do it. List your own in `~/Library/Application Support/Placard/projects.txt`, one `Name: what it is` per line.
 - **Colors always come back.** A flipped window's own background is written to disk before the flip, so even a killed Placard restores it at its next launch.

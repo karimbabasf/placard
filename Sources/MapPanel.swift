@@ -4,7 +4,6 @@ import SwiftUI
 
 /// Takes the keyboard without activating Placard, so closing it leaves you where you were.
 final class MapPanel: NSPanel {
-    nonisolated static let margin: CGFloat = 70        // room for the shadow
     var onKey: ((NSEvent) -> Bool)?
 
     init() {
@@ -31,6 +30,8 @@ final class MapController: NSObject, NSWindowDelegate {
     private let hub: Hub
     let panel = MapPanel()
     private var timer: Timer?
+    private let blur = NSVisualEffectView()
+    private var host: NSHostingView<MapView>!
     private var saved: [Int: CGRect] = [:]      // where arranged windows came from
     private var arranged: Set<Int> = []
     var onToggle: ((Bool) -> Void)?
@@ -38,9 +39,22 @@ final class MapController: NSObject, NSWindowDelegate {
     init(hub: Hub) {
         self.hub = hub
         super.init()
-        let host = NSHostingView(rootView: MapView(model: model))
-        host.sizingOptions = [.intrinsicContentSize]
-        panel.contentView = host
+        // The desktop goes out of focus behind the map.
+        blur.material = .fullScreenUI
+        blur.blendingMode = .behindWindow
+        blur.state = .active
+        blur.appearance = NSAppearance(named: .darkAqua)
+        host = NSHostingView(rootView: MapView(model: model))
+        host.wantsLayer = true
+        host.sizingOptions = []
+        host.autoresizingMask = [.width, .height]
+        let root = NSView()
+        blur.autoresizingMask = [.width, .height]
+        root.addSubview(blur)
+        root.addSubview(host)
+        panel.contentView = root
+        model.onClose = { [weak self] in self?.close() }
+        model.onNext = { [weak self] in self?.next() }
         panel.delegate = self
         panel.onKey = { [weak self] in self?.key($0) ?? false }
         model.onPick = { [weak self] in self?.pick($0) }
@@ -60,13 +74,26 @@ final class MapController: NSObject, NSWindowDelegate {
         hub.scan()
         model.editing = nil
         model.restingMouse = NSEvent.mouseLocation
+        screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        if let screen { panel.setFrame(screen.frame, display: false) }
         refresh()
         model.selected = model.order.first
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = false
         panel.makeKeyAndOrderFront(nil)
+        // Laid out and drawn once, unseen, so the zoom starts from a finished map.
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
         model.shown = true
+        move(open: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.opening) { [weak self] in
+            guard let self, model.shown else { return }
+            refresh()
+            model.settled = true
+        }
         onToggle?(true)
         // Follows windows as they move; runs only while the map is up.
-        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { if self?.model.settled == true { self?.refresh() } } }
         RunLoop.main.add(t, forMode: .common)
         timer = t
     }
@@ -83,12 +110,45 @@ final class MapController: NSObject, NSWindowDelegate {
         timer?.invalidate()
         timer = nil
         model.editing = nil
+        panel.ignoresMouseEvents = true
         model.shown = false
+        model.settled = false
+        move(open: false)
         onToggle?(false)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.closing) { [weak self] in
             guard let self, !model.shown else { return }
             panel.orderOut(nil)
+            host.layer?.removeAnimation(forKey: "zoom")
         }
+    }
+
+    private var screen: NSScreen?
+    static let opening = 0.42, closing = 0.26
+
+    /// The whole map moves as one piece from the center of the screen: a soft
+    /// start, a fast middle, a long soft landing. The window server scales a
+    /// finished picture, so nothing is drawn again on the way.
+    private func move(open: Bool) {
+        let seconds = open ? Self.opening : Self.closing
+        let curve = open ? CAMediaTimingFunction(controlPoints: 0.4, 0, 0.1, 1) : CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
+        NSAnimationContext.runAnimationGroup {
+            $0.duration = seconds
+            $0.timingFunction = curve
+            panel.animator().alphaValue = open ? 1 : 0
+        }
+        guard let layer = host.layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let c = CGPoint(x: host.bounds.midX, y: host.bounds.midY)
+        func scaled(_ k: CGFloat) -> CATransform3D {
+            CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(c.x, c.y, 0), k, k, 1), -c.x, -c.y, 0)
+        }
+        let a = CABasicAnimation(keyPath: "transform")
+        a.fromValue = scaled(open ? 0.88 : 1)
+        a.toValue = scaled(open ? 1 : 0.94)
+        a.duration = seconds
+        a.timingFunction = curve
+        a.fillMode = .both
+        a.isRemovedOnCompletion = open
+        layer.add(a, forKey: "zoom")
     }
 
     func windowDidResignKey(_ notification: Notification) { close() }
@@ -100,11 +160,10 @@ final class MapController: NSObject, NSWindowDelegate {
         func mine(_ w: TermWindow) -> Bool { known.isEmpty || known.contains(w.id) }
         let on = Windows.onScreen().filter(mine), seen = Set(on.map(\.id))
         let away = Windows.all().filter { mine($0) && !seen.contains($0.id) && known.contains($0.id) }.map(\.id).sorted()
-        let here = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
-        guard let screen = panel.isVisible ? panel.screen ?? here : here else { return }
-        let vf = screen.visibleFrame
-        let layout = MapLayout.make(screens: NSScreen.screens.map { Windows.cgRect($0.frame) }, windows: on.map { ($0.id, $0.frame) }, away: away,
-                                    fit: CGSize(width: min(1400, vf.width * 0.78), height: min(560, vf.height * 0.56)))
+        guard let size = (screen ?? NSScreen.main)?.frame.size else { return }
+        // Without the menu bar and Dock, a full window fills its screen on the map too.
+        let layout = MapLayout.make(screens: NSScreen.screens.map { Windows.cgRect($0.visibleFrame) }, windows: on.map { ($0.id, $0.frame) }, away: away,
+                                    fit: CGSize(width: min(1480, size.width * 0.8), height: min(640, size.height * 0.6)))
         let items = Dictionary(uniqueKeysWithValues: (on.map(\.id) + away).map { ($0, hub.item(for: $0)) })
         // Only real changes reach SwiftUI.
         if model.layout != layout { model.layout = layout }
@@ -113,10 +172,6 @@ final class MapController: NSObject, NSWindowDelegate {
         if model.projects != projects { model.projects = projects }
         if model.denied != TerminalScript.denied { model.denied = TerminalScript.denied }
         if model.selected.map({ items[$0] == nil }) ?? true { model.selected = model.order.first }
-
-        guard let size = panel.contentView?.fittingSize, size.width > 0 else { return }
-        let frame = NSRect(x: vf.midX - size.width / 2, y: vf.midY - size.height / 2 + vf.height * 0.04, width: size.width, height: size.height).integral
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
     private func pick(_ id: Int) {
@@ -126,7 +181,11 @@ final class MapController: NSObject, NSWindowDelegate {
     }
 
     private func key(_ e: NSEvent) -> Bool {
-        if model.editing != nil { return false }
+        if model.editing != nil {
+            guard Int(e.keyCode) == kVK_Escape else { return false }
+            model.editing = nil
+            return true
+        }
         guard e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         func go(_ d: MapLayout.Direction) {
             if let s = model.selected, let n = model.layout.neighbor(of: s, d) { model.selected = n }

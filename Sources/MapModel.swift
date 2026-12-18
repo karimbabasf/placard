@@ -10,11 +10,15 @@ final class MapModel {
     var items: [Int: MapItem] = [:]
     var selected: Int?
     var shown = false
+    /// False until the map has opened: its first layout must land in place, not fly in.
+    var settled = false
     var denied = false
     var editing: (id: Int, field: Field)?
     var draft = ""
     var projects: [String] = []
 
+    @ObservationIgnored var onClose: () -> Void = {}
+    @ObservationIgnored var onNext: () -> Void = {}
     @ObservationIgnored var onPick: (Int) -> Void = { _ in }
     @ObservationIgnored var onArrange: (Int) -> Void = { _ in }
     @ObservationIgnored var onCommit: (Int, Field, String) -> Void = { _, _, _ in }
