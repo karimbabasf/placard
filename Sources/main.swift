@@ -77,8 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let scripted = running.filter { [Windows.bundleID, "com.mitchellh.ghostty", "com.googlecode.iterm2"].contains($0) && !asked.contains($0) }
         asked.formUnion(scripted)
         for bundle in scripted {
-            let target = NSAppleEventDescriptor(bundleIdentifier: bundle)
             DispatchQueue.global(qos: .userInitiated).async {
+                let target = NSAppleEventDescriptor(bundleIdentifier: bundle)
                 var status = AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, false)
                 if status == -1744 {    // macOS would have to ask
                     DispatchQueue.main.sync { NSApp.activate(ignoringOtherApps: true) }

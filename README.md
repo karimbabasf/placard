@@ -65,7 +65,7 @@ cp ink/GeistMono.ttf ~/Library/Fonts/ && open ink/Ink.terminal
 mkdir -p ~/.claude/themes && cp ink/ink.json ~/.claude/themes/
 ```
 
-Then make Ink the default in Terminal's settings, and pick it with `/theme` in Claude Code. `swift ink/make.swift Pro` rebuilds the profile on top of one of yours.
+Then make Ink the default in Terminal's settings, and pick it with `/theme` in Claude Code. Sessions already open keep their old colors until you do. `swift ink/make.swift Pro` rebuilds the profile on top of one of yours.
 
 ## How it works
 

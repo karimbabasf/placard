@@ -9,7 +9,6 @@ final class Blink {
     private var targets: [Target] = []
     private var timer: DispatchSourceTimer?
     private var step = 0
-    private var rested = 0.0
     /// False while the menu bar and the map should show the dark half of a blink.
     var onBeat: ((Bool) -> Void)?
 

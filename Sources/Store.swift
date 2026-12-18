@@ -17,7 +17,6 @@ struct Saved: Codable {
     var blink: Bool? = nil                          // and blink it (default on)
     var autoSkip: [String]? = nil                   // windows you took out of a project: never sorted again
     var didFirstLaunch: Bool = false
-    var mapNames: Bool? = nil                       // auto projects cleared once, when the map replaced the strips
 }
 
 @MainActor
@@ -35,15 +34,6 @@ final class Store {
 
     private init() {
         if let data = try? Data(contentsOf: url), let s = try? JSONDecoder().decode(Saved.self, from: data) { saved = s }
-        if saved.mapNames != true {
-            // Old auto labels came from placeholder session names ("Home", "Fitness"): sort those windows again.
-            let auto = Set(saved.groups.filter { $0.auto == true }.map(\.id))
-            saved.windows = saved.windows.filter { !auto.contains($0.value) }
-            saved.autoSkip = nil
-            saved.mapNames = true
-            prune()
-            write()
-        }
     }
 
     private func write() {

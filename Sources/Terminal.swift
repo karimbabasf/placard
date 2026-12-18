@@ -21,7 +21,7 @@ enum Windows {
     static let bundleID = "com.apple.Terminal"
 
     /// runningApplications(withBundleIdentifier:) sometimes comes back empty for a
-    /// moment while Terminal is running, which used to tear down every strip.
+    /// moment while Terminal is running, which would look like every window closed.
     /// Keep the process until it has really exited.
     private static var cached: NSRunningApplication?
     static var terminalApp: NSRunningApplication? {

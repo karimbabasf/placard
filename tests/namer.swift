@@ -17,7 +17,7 @@ eq(p[102], Namer.Pick(group: "ThanksAI", task: "Badge copy"), "two words joined,
 eq(p[103] == nil, true, "empty group dropped")
 eq(p[999] == nil, true, "unknown id dropped")
 eq(Namer.parse("no json here", ids: [1]).isEmpty, true, "prose only gives nothing")
-eq(Namer.oneWord("Phosphor"), "Phosphor", "one word kept")
+eq(Namer.oneWord("Checkout"), "Checkout", "one word kept")
 eq(Namer.oneWord("gravity labs dashboard"), "Gravity", "long multi word cut to first")
 eq(Namer.oneWord("MacBook"), "MacBook", "own capitals kept")
 eq(Namer.slug("/Users/k/Developer/Apps/Business site"), "-Users-k-Developer-Apps-Business-site", "transcript folder slug")
