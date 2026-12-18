@@ -12,12 +12,12 @@ Ten Claude Code windows open and no idea which one wants you? Press one key: eve
 ## What it does
 
 - **The map.** Your screens in miniature, a tile per terminal window, with the agent's own name for its task, how long it has been working or waiting, and the last thing it said or the thing it asks to do. Windows you can't see (covered, minimized, on another Space) get a row underneath. Pick one and it comes forward.
-- **Waiting windows flip and blink.** When an agent stops on a permission prompt or a question, its window turns white with black letters and blinks twice every few seconds until you answer. Its tile and the menu bar count (`2 waiting`, or `All clear`) blink with it. The window you are typing in holds still. Menus you opened yourself (`/theme`, `/model`) don't count, and neither does a prompt that is gone in under 1.5 seconds.
+- **Waiting windows flip and blink.** When an agent stops on a permission prompt or a question, its window turns white with black letters and blinks steadily, a second on and a second off, until you answer. Its tile and the menu bar count (`2 waiting`, or `All clear`) blink with it. The window you are typing in holds still. Menus you opened yourself (`/theme`, `/model`) don't count, and neither does a prompt that is gone in under 1.5 seconds.
 - **Next.** One key goes to the window that has waited longest.
 - **Projects.** Each agent window is sorted into a project by itself. One key arranges a project's windows side by side, the same key puts them back.
 - **Your names.** Rename any window, on the map or from the window itself. A Claude session is renamed for real, with its own `/rename`, so the name is in the title bar and in `/resume` too.
 
-Nothing floats over your windows and nothing follows them around, so moving windows with Rectangle or by hand costs nothing. Idle, Placard uses under 0.1% of one core, and about 1% while a window blinks.
+Nothing floats over your windows and nothing follows them around, so moving windows with Rectangle or by hand costs nothing. Idle, Placard uses under 0.1% of one core, and under 2% while a window blinks.
 
 ## Install
 

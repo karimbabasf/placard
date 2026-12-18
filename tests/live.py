@@ -84,6 +84,16 @@ try:
         return {"dark", "white"} <= seen
 
     wait("it blinks, dark and white", blinks, 15)
+    turns, last, end = [], None, time.time() + 14
+    while time.time() < end:
+        now = near(bg(win), WHITE)
+        if last is not None and now != last:
+            turns.append(time.time())
+        last = now
+    gaps = [b - a for a, b in zip(turns, turns[1:])]
+    print("     seconds between changes: " + " ".join(f"{g:.2f}" for g in gaps))
+    steady = len(gaps) > 8 and all(0.75 < g < 1.25 for g in gaps)
+    wait("and steadily, a second each way", lambda: steady, 1)
     p = subprocess.run(["pgrep", "-x", "Placard"], capture_output=True, text=True).stdout.strip()
     cpu = lambda: sum(float(x) * k for x, k in zip(subprocess.run(["ps", "-o", "time=", "-p", p], capture_output=True, text=True).stdout.strip().split(":"), (60, 1)))
     was = cpu()

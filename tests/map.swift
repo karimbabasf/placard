@@ -74,10 +74,11 @@ eq([item(1, .yourTurn, 60), item(2, .needsYou, 60), item(3, .working, 5), item(4
    [4, 2, 3, 5, 1], "longest wait first, then working, then most recent")
 eq([5.0, 60, 3599, 3600, 86400, 200_000].map(MapItem.age), ["now", "1 min", "59 min", "1 hr", "1 day", "2 days"], "ages")
 
-let dips = Blink.steps.filter { $0.white == 0 }.count, round = Blink.steps.reduce(0) { $0 + $1.seconds }
-eq(dips, 2, "two dips a round")
-eq(Blink.dip.reduce(0) { $0 + $1.seconds } > 1.0 / 3, true, "never more than three flashes a second")
-eq(Blink.steps.last!.white == 1 && round > 3, true, "rests on white between rounds")
+let round = Blink.steps.reduce(0) { $0 + $1.seconds }
+func time(_ white: Double) -> Double { Blink.steps.filter { $0.white == white }.reduce(0) { $0 + $1.seconds } }
+eq(time(1) == time(0) && time(0.5) < 0.2, true, "blink spends as long white as dark")
+eq(round > 1, true, "under one blink a second, far from the flashing limit")
+eq(Blink.steps.last!.white, 1, "a round ends on white")
 
 for n in 1...9 {
     let g = MapController.grid(n, in: main)
