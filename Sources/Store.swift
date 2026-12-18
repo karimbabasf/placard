@@ -14,6 +14,7 @@ struct Saved: Codable {
     var tasks: [String: String]? = nil              // window id -> name you typed over the agent's
     var auto: Bool? = nil                           // name projects automatically (default on)
     var flip: Bool? = nil                           // reverse a window while it waits on you (default on)
+    var blink: Bool? = nil                          // and blink it (default on)
     var autoSkip: [String]? = nil                   // windows you took out of a project: never sorted again
     var didFirstLaunch: Bool = false
     var mapNames: Bool? = nil                       // auto projects cleared once, when the map replaced the strips
@@ -57,6 +58,7 @@ final class Store {
     var groups: [Group] { saved.groups }
     var auto: Bool { get { saved.auto ?? true } set { saved.auto = newValue; commit() } }
     var flip: Bool { get { saved.flip ?? true } set { saved.flip = newValue; commit() } }
+    var blink: Bool { get { saved.blink ?? true } set { saved.blink = newValue; commit() } }
     func markFirstLaunchDone() { saved.didFirstLaunch = true; write() }
 
     func isSkipped(_ id: Int) -> Bool { saved.autoSkip?.contains(String(id)) ?? false }

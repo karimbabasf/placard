@@ -196,6 +196,36 @@ enum TerminalScript {
         """)
     }
 
+    /// Colors sent straight to Terminal as Apple Events that nobody waits for: a
+    /// script launch costs about a hundred times more, too much for a blink.
+    static func paint(_ id: Int, paper: [Int], ink: [Int]) {
+        func code(_ s: String) -> FourCharCode { s.utf8.reduce(0) { $0 << 8 | FourCharCode($1) } }
+        func object(_ want: String, _ form: String, _ data: NSAppleEventDescriptor, in from: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
+            let r = NSAppleEventDescriptor.record()
+            r.setDescriptor(.init(typeCode: code(want)), forKeyword: code("want"))
+            r.setDescriptor(.init(enumCode: code(form)), forKeyword: code("form"))
+            r.setDescriptor(data, forKeyword: code("seld"))
+            r.setDescriptor(from, forKeyword: code("from"))
+            return r.coerce(toDescriptorType: code("obj "))
+        }
+        func color(_ c: [Int]) -> NSAppleEventDescriptor {
+            let l = NSAppleEventDescriptor.list()
+            for v in c { l.insert(.init(int32: Int32(v)), at: 0) }      // 0 means at the end
+            return l
+        }
+        guard let pid = Windows.terminalApp?.processIdentifier,
+              let window = object("cwin", "ID  ", .init(int32: Int32(id)), in: .null()),
+              let tab = object("prop", "prop", .init(typeCode: code("tcnt")), in: window) else { return }
+        for (property, value) in [("pbcl", paper), ("ptxc", ink), ("pbtc", ink)] {
+            guard let target = object("prop", "prop", .init(typeCode: code(property)), in: tab) else { continue }
+            let e = NSAppleEventDescriptor(eventClass: code("core"), eventID: code("setd"), targetDescriptor: .init(processIdentifier: pid),
+                                           returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+            e.setParam(target, forKeyword: code("----"))
+            e.setParam(color(value), forKeyword: code("data"))
+            _ = try? e.sendEvent(options: [.noReply, .neverInteract], timeout: 1)
+        }
+    }
+
     /// Letters come back from the tab's profile, never from a reading of the tab:
     /// a reading taken while it is flipped is a flipped color.
     static func unflip(_ id: Int, _ own: [Int]) {
@@ -217,7 +247,26 @@ enum TerminalScript {
         """)
     }
 
-    /// The window's title bar: your name for it, or nil for the agent's own title.
+    /// Types Claude's own /rename into a session, only onto an empty prompt: the last
+    /// prompt line must hold nothing (or the grey "Try ..." hint) with the box's edge
+    /// right under it, so a draft is never touched. Says whether it was sent.
+    static func renameSession(_ id: Int, tty: String, _ name: String, _ completion: @escaping @MainActor (Bool) -> Void) {
+        guard TTY.valid(tty) else { Task { @MainActor in completion(false) }; return }
+        run("tell application \"Terminal\" to get contents of (first tab of window id \(id) whose tty is \"\(tty)\")") { text in
+            guard let text, emptyPrompt(text) else { completion(false); return }
+            let line = "/rename " + name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            run("tell application \"Terminal\" to do script \"\(line.trimmingCharacters(in: .whitespaces))\" in (first tab of window id \(id) whose tty is \"\(tty)\")") { completion($0 != nil) }
+        }
+    }
+
+    static func emptyPrompt(_ screen: String) -> Bool {
+        let lines = screen.components(separatedBy: .newlines)
+        guard let i = lines.lastIndex(where: { $0.hasPrefix("\u{276F}") }), i + 1 < lines.count else { return false }
+        let typed = lines[i].dropFirst().trimmingCharacters(in: .whitespaces)
+        return (typed.isEmpty || typed.hasPrefix("Try \"")) && lines[i + 1].hasPrefix("\u{2500}")
+    }
+
+    /// The title bar of a window without an agent: your name for it, or nil for its own title.
     static func setTitle(_ id: Int, _ name: String?) {
         let text = (name ?? "").replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         run("""

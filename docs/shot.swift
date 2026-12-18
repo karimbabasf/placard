@@ -9,8 +9,8 @@ import SwiftUI
         ("Rewrite the import job", .working, 130, CGRect(x: 0, y: 0, width: 2048, height: 1122), "The parser is done. Moving the old rows over now, then I'll run the whole suite against a copy of production."),
         ("Pricing page copy", .yourTurn, 500, CGRect(x: 3086, y: 0, width: 1010, height: 1122), "Three headlines to pick from. I'd go with the second, it says the price."),
         ("Release notes", .yourTurn, 4000, CGRect(x: 2061, y: 566, width: 1020, height: 556), "Draft is in CHANGELOG.md, nothing is published."),
-        ("Read the API docs", .yourTurn, 90_000, CGRect(x: 200, y: 180, width: 900, height: 700), ""),
-        ("Fix the flaky test", .working, 30, CGRect(x: 300, y: 280, width: 900, height: 700), ""),
+        ("Read the API docs", .yourTurn, 90_000, CGRect(x: 200, y: 180, width: 900, height: 700), "Read all 14 pages. Auth is the part that changed."),
+        ("Fix the flaky test", .working, 30, CGRect(x: 2300, y: 280, width: 900, height: 700), "Found it: the clock is read twice."),
     ]
     let m = MapModel()
     let z = [0, 1, 2, 3, 4, 5]

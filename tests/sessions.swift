@@ -26,6 +26,12 @@ func named(_ name: String, _ source: String) -> Session {
 eq(named("\(Session.host)-shimmering-corbato", "").hasRealName, false, "remote control name with this Mac's name is a placeholder")
 eq(named("Karim's folder", "derived").hasRealName, false, "derived names are placeholders")
 eq(named("\(Session.host)-menu-bug", "auto").hasRealName, true, "a name Claude chose is real")
+func waiting(_ reason: String) -> WorkState {
+    Session.parse(Data("{\"pid\":10,\"sessionId\":\"s\",\"name\":\"x\",\"status\":\"waiting\",\"waitingFor\":\"\(reason)\"}".utf8))!.state
+}
+eq(waiting("dialog open"), .yourTurn, "a menu you opened yourself is not a call")
+eq(waiting("permission prompt"), .needsYou, "a permission prompt is")
+eq(waiting("input needed"), .needsYou, "so is a question")
 eq(Int(named("x", "auto").since.timeIntervalSince1970), 1797616119, "status time read from milliseconds")
 
 // byTTY on a scratch folder, with this process standing in as the live session.
@@ -42,6 +48,11 @@ eq(map["/dev/ttys042"]?.name, "Arcium wallet status", "live session found by tty
 eq(map.count, 1, "dead pid dropped")
 _ = Sessions.byTTY { calls += 1; return fake }
 eq(calls, 1, "process table read only when a session is new")
+func fresh(_ ago: Double) -> Data { Data("{\"pid\":\(me),\"sessionId\":\"s\",\"name\":\"n\",\"status\":\"waiting\",\"statusUpdatedAt\":\(Int((Date().timeIntervalSince1970 - ago) * 1000))}".utf8) }
+try! fresh(0).write(to: URL(fileURLWithPath: dir + "/\(me).json"))
+eq(Sessions.byTTY { fake }["/dev/ttys042"]?.state, .working, "a wait that just began may answer itself")
+Thread.sleep(forTimeInterval: 1.6)
+eq(Sessions.byTTY { fake }["/dev/ttys042"]?.state, .needsYou, "one that lasts needs you, with no change to the file")
 try! json(me, "busy", "Arcium wallet status").write(to: URL(fileURLWithPath: dir + "/\(me).json"))
 map = Sessions.byTTY { calls += 1; return fake }
 eq(map["/dev/ttys042"]?.state, .working, "status change picked up")

@@ -30,6 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.showCount()
             if self?.map.model.settled == true { self?.map.refresh() }
         }
+        hub.blink.onBeat = { [weak self] white in
+            guard let self else { return }
+            blinkedOff = !white
+            showCount()
+            if map.model.shown, map.model.dark == white { map.model.dark = !white }
+        }
         map.onToggle = { [weak self] on in self?.statusItem.button?.highlight(on) }
         Store.shared.onChange = { [weak self] in self?.hub.flip() }
         showCount()
@@ -38,7 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Control+Option, on keys Rectangle leaves free.
         Hotkeys.shared.register(key: kVK_Space) { [weak self] in self?.map.toggle() }
         Hotkeys.shared.register(key: kVK_Tab) { [weak self] in self?.map.next() }
-        Hotkeys.shared.register(key: kVK_ANSI_L) { [weak self] in self?.map.renameFront() }
+        // With Command as well: next to each other, and swapped on PC keyboards.
+        for mods in [Hotkeys.ctrlOpt, UInt32(controlKey | cmdKey)] {
+            Hotkeys.shared.register(key: kVK_ANSI_L, mods: mods) { [weak self] in self?.map.renameFront() }
+        }
         Hotkeys.shared.register(key: kVK_ANSI_A) { [weak self] in self?.arrangeFront() }
 
         requestAutomation()
@@ -86,23 +95,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showCount() {
         guard let b = statusItem.button else { return }
         let n = hub.waiting.count
-        guard n != shownCount else { return }
-        shownCount = n
+        let now = [n, blinkedOff && n > 0 ? 1 : 0]
+        guard now != shownCount else { return }
+        // Both halves of a blink are pictures of one size, so the menu bar never shifts.
+        if n > 0, n != shownCount[0] { chips = [Self.chip("\(n) waiting", solid: true), Self.chip("\(n) waiting", solid: false)] }
+        shownCount = now
         b.title = n == 0 ? "All clear" : ""
-        b.image = n == 0 ? nil : Self.reversed("\(n) waiting")
+        b.image = n == 0 ? nil : chips[now[1]]
         b.setAccessibilityLabel(n == 0 ? "Placard, all clear" : "Placard, \(n) waiting")
     }
-    private var shownCount = -1
+    private var shownCount = [-1, 0]
+    private var blinkedOff = false
+    private var chips: [NSImage] = []
 
     /// Letters cut out of a solid block. A template image, so macOS keeps it the
     /// reverse of whatever the menu bar looks like.
-    private static func reversed(_ text: String) -> NSImage {
+    private static func chip(_ text: String, solid: Bool) -> NSImage {
         let s = NSAttributedString(string: text, attributes: [.font: NSFont.menuBarFont(ofSize: 0)])
         let t = s.size(), size = NSSize(width: ceil(t.width) + 12, height: 18)
         let img = NSImage(size: size, flipped: false) { r in
-            NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5).fill()
-            NSGraphicsContext.current?.compositingOperation = .destinationOut
-            NSGraphicsContext.current?.cgContext.setBlendMode(.destinationOut)
+            if solid {
+                NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5).fill()
+                NSGraphicsContext.current?.cgContext.setBlendMode(.destinationOut)
+            }
             s.draw(at: NSPoint(x: 6, y: (r.height - t.height) / 2))
             return true
         }
@@ -134,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add("Arrange Project", #selector(arrangeFront), key: "a")
         menu.addItem(.separator())
         add("Reverse Waiting Windows", #selector(toggleFlip), on: Store.shared.flip)
+        add("Blink Them", #selector(toggleBlink), on: Store.shared.blink)
         add("Sort Windows into Projects", #selector(toggleAuto), on: Store.shared.auto)
         add("Open at Login", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled)
         menu.addItem(.separator())
@@ -144,6 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openMap() { map.open() }
     @objc private func nextWaiting() { map.next() }
     @objc private func arrangeFront() { if let w = Windows.onScreen().first { map.arrange(around: w.id) } else { NSSound.beep() } }
+    @objc private func toggleBlink() { Store.shared.blink.toggle() }
     @objc private func toggleFlip() { Store.shared.flip.toggle() }
     @objc private func renameFront() { map.renameFront() }
     @objc private func toggleAuto() { Store.shared.auto.toggle() }

@@ -12,6 +12,7 @@ final class MapModel {
     var shown = false
     /// False until the map has opened: its first layout must land in place, not fly in.
     var settled = false
+    var dark = false               // the dark half of a blink
     var denied = false
     var editing: (id: Int, field: Field)?
     var draft = ""
@@ -28,7 +29,7 @@ final class MapModel {
 
     /// Walking order for Tab, and where the selection starts.
     var order: [Int] {
-        (layout.tiles.map(\.id) + layout.shelf).compactMap { items[$0] }.sorted(by: MapItem.order).map(\.id)
+        layout.tiles.compactMap { items[$0.id] }.sorted(by: MapItem.order).map(\.id)
     }
 
     func hover(_ id: Int) {

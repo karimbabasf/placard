@@ -52,6 +52,9 @@ final class Hub {
     private var timer: Timer?
     private var scanning = false
     private var rescan = false
+    private var beats = 0
+    private var unflippedAt: [Int: CFTimeInterval] = [:]
+    let blink = Blink()
     var onChange: (() -> Void)?
 
     func start() {
@@ -64,6 +67,7 @@ final class Hub {
 
     private func beat() {
         let now = Sessions.byTTY { Procs.all() }
+        if !renames.isEmpty { beats += 1; if beats % 3 == 0 { sendRenames() } }
         guard now != sessions else { return }
         // A session that just began waiting needs a fresh color reading before it is flipped.
         let begins = now.contains { $0.value.state == .needsYou && sessions[$0.key]?.state != .needsYou }
@@ -83,11 +87,17 @@ final class Hub {
     func scan() {
         if scanning { rescan = true; return }
         scanning = true
+        let began = CACurrentMediaTime()
         Backend.titles { [weak self] map in
             guard let self else { return }
             scanning = false
             if let map {
-                info = map
+                // A color read while a window was flipped is not its own: keep the one known before.
+                let flipped = Store.shared.flipped
+                info = Dictionary(uniqueKeysWithValues: map.map { [info, unflippedAt] id, i in
+                    guard let own = flipped[id] ?? ((unflippedAt[id] ?? 0) >= began ? info[id]?.bg : nil) else { return (id, i) }
+                    return (id, TerminalScript.Info(title: i.title, bg: own, busy: i.busy, ttys: i.ttys))
+                })
                 Store.shared.keepOnly(windows: Set(Windows.all().map(\.id)).union(map.keys))
             }
             settle()
@@ -112,7 +122,8 @@ final class Hub {
     func item(for id: Int) -> MapItem {
         let store = Store.shared, i = info[id], s = session(for: id)
         let title = i.map { TerminalScript.subtitle(from: $0.title) } ?? ""
-        let name = store.task(forWindow: id) ?? (s.map { $0.hasRealName ? $0.name : "New session" }) ?? (title.isEmpty ? "Terminal" : title)
+        if let sent = sentNames[id], s?.name == sent || s == nil { sentNames[id] = nil }
+        let name = store.task(forWindow: id) ?? sentNames[id] ?? (s.map { $0.hasRealName ? $0.name : "New session" }) ?? (title.isEmpty ? "Terminal" : title)
         return MapItem(id: id, name: name, project: store.group(forWindow: id)?.name,
                        state: s?.state ?? (i?.busy == true ? .running : .none), since: s?.since, tty: s?.tty, line: s.flatMap { lines[$0.id] })
     }
@@ -136,14 +147,19 @@ final class Hub {
     /// A window that waits on you turns white with black letters, once and still, until you answer.
     func flip() {
         let store = Store.shared, flipped = store.flipped
+        // Settled first: a blink sent after the colors go back would stain the window.
+        blink.set(!store.flip || !store.blink ? [] : info.compactMap { id, i in
+            session(for: id)?.state == .needsYou ? Blink.Target(id: id, own: flipped[id] ?? i.bg) : nil
+        }.filter { $0.own.count == 3 })
         for (id, i) in info {
             let wants = store.flip && session(for: id)?.state == .needsYou
             if wants, flipped[id] == nil, i.bg.count == 3 {
                 store.setOriginal(i.bg, for: id)
                 Backend.flip(id, white: i.bg.reduce(0, +) < 3 * 32768)
-                Log.write("flipped \(id)")
+                Log.write("flipped \(id): \(session(for: id)?.reason ?? "")")
             } else if !wants, let own = flipped[id] {
                 Backend.unflip(id, own)
+                unflippedAt[id] = CACurrentMediaTime() + 1
                 store.setOriginal(nil, for: id)
                 info[id] = TerminalScript.Info(title: i.title, bg: own, busy: i.busy, ttys: i.ttys)
                 Log.write("unflipped \(id)")
@@ -152,6 +168,7 @@ final class Hub {
     }
 
     func restoreAll() {
+        blink.set([])
         for (id, own) in Store.shared.flipped {
             Backend.unflip(id, own)
             Store.shared.setOriginal(nil, for: id)
@@ -160,12 +177,40 @@ final class Hub {
 
     // MARK: names
 
-    /// Your name for a window, on the map and in its title bar. Empty gives the agent's name back.
+    private var renames: [Int: String] = [:]             // waiting for the session's prompt to be free
+    private var renaming = Set<Int>()
+
+    /// Your name for a window. On the map at once; a Claude session is renamed for
+    /// real (title bar, prompt, resume list) as soon as it is idle with an empty
+    /// prompt. Empty text asks Claude for a name of its own.
     func rename(_ id: Int, to text: String) {
         Store.shared.setTask(text, forWindow: id)
-        Backend.setTitle(id, Store.shared.task(forWindow: id))
+        let name = Store.shared.task(forWindow: id) ?? ""
+        if session(for: id) != nil, !Others.isOther(id) { renames[id] = name } else { Backend.setTitle(id, name.isEmpty ? nil : name) }
         Log.write("renamed \(id)")
+        sendRenames()
+        onChange?()
     }
+
+    private func sendRenames() {
+        for (id, name) in renames where !renaming.contains(id) {
+            guard info[id] != nil else { renames[id] = nil; continue }
+            guard let s = session(for: id), s.status == "idle", let tty = s.tty else { continue }
+            renaming.insert(id)
+            TerminalScript.renameSession(id, tty: tty, name.components(separatedBy: .newlines).joined(separator: " ")) { [weak self] sent in
+                guard let self else { return }
+                renaming.remove(id)
+                guard sent else { return }
+                if renames[id] == name { renames[id] = nil }
+                // Claude's own name is yours now, so the map follows it from here.
+                Store.shared.setTask("", forWindow: id)
+                sentNames[id] = name.isEmpty ? nil : name
+                Log.write("session in \(id) renamed")
+            }
+        }
+    }
+    /// Covers the second between sending a name and Claude writing it down.
+    private var sentNames: [Int: String] = [:]
 
     // MARK: projects
 

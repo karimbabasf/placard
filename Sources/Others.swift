@@ -182,6 +182,10 @@ enum Others {
         }
     }
 
+    static func paint(_ id: Int, paper: [Int], ink: [Int]) {
+        queue.async { for t in known[id]?.ttys ?? [] { TTY.write(t, osc(11, paper) + osc(10, ink)) } }
+    }
+
     /// The theme's own colors back: the escape code reset, not a guessed color.
     static func unflip(_ id: Int) {
         queue.async {
@@ -463,6 +467,10 @@ enum Backend {
 
     static func flip(_ id: Int, white: Bool) {
         Others.isOther(id) ? Others.flip(id, white: white) : TerminalScript.flip(id, white: white)
+    }
+
+    static func paint(_ id: Int, paper: [Int], ink: [Int]) {
+        Others.isOther(id) ? Others.paint(id, paper: paper, ink: ink) : TerminalScript.paint(id, paper: paper, ink: ink)
     }
 
     /// Back to the colors the window had before Placard reversed it.

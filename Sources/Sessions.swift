@@ -12,12 +12,18 @@ struct Session: Equatable {
     let cwd: String
     var source = ""         // where the name came from: "derived" is a placeholder
     var since = Date.distantPast   // when the status last changed
+    var reason = ""         // what it waits for: "permission prompt", "input needed", "dialog open"
+    var held = true         // false for the first moments of a wait, which may answer itself
     var tty: String? = nil
 
+    /// Claude also says "waiting" while you have one of its own menus open (/theme,
+    /// /model). That is you at work, not a call for you.
+    static let grace = 1.5
     var state: WorkState {
         switch status {
         case "busy": return .working
-        case "waiting": return .needsYou
+        case "waiting" where reason == "dialog open": return .yourTurn
+        case "waiting": return held ? .needsYou : .working
         default: return .yourTurn
         }
     }
@@ -27,7 +33,7 @@ struct Session: Equatable {
     /// first exchange. A placeholder says nothing about the work.
     var hasRealName: Bool {
         if name.isEmpty || source == "derived" { return false }
-        if source == "auto" { return true }
+        if source == "auto" || source == "user" { return true }
         let slug = name.range(of: "^[a-z0-9._-]+$", options: .regularExpression) != nil
         if slug && name.hasPrefix(Self.host + "-") { return false }
         return name.range(of: "^[a-z0-9._-]+-[0-9a-f]{2}$", options: .regularExpression) == nil
@@ -41,7 +47,8 @@ struct Session: Equatable {
         return Session(pid: pid, id: id, status: j["status"] as? String ?? "idle",
                        name: (j["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
                        cwd: j["cwd"] as? String ?? "", source: j["nameSource"] as? String ?? "",
-                       since: (j["statusUpdatedAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .distantPast)
+                       since: (j["statusUpdatedAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .distantPast,
+                       reason: j["waitingFor"] as? String ?? "")
     }
 }
 
@@ -79,6 +86,7 @@ enum Sessions {
         for var s in live {
             guard let t = ttyOf[s.pid] else { continue }
             s.tty = t
+            s.held = s.status != "waiting" || Date().timeIntervalSince(s.since) >= Session.grace
             // Two sessions on one tty: the newer file (a fresh `claude` after the old one) wins.
             if let old = out[t], old.pid > s.pid { continue }
             out[t] = s

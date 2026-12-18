@@ -11,13 +11,13 @@ Ten Claude Code windows open and no idea which one wants you? Press one key: eve
 
 ## What it does
 
-- **The map.** Your screens in miniature, a tile per terminal window, with the agent's own name for its task, how long it has been working or waiting, and the last thing it said or the thing it asks to do. Windows you can't see (covered, minimized, on another Space) sit in a bar underneath. Pick one and it comes forward.
-- **Waiting windows flip.** When an agent stops on a permission prompt, its window turns white with black letters until you answer, and so does its tile. The menu bar counts them: `2 waiting`, or `All clear`.
+- **The map.** Your screens in miniature, a tile per terminal window, with the agent's own name for its task, how long it has been working or waiting, and the last thing it said or the thing it asks to do. Windows you can't see (covered, minimized, on another Space) get a row underneath. Pick one and it comes forward.
+- **Waiting windows flip and blink.** When an agent stops on a permission prompt or a question, its window turns white with black letters and blinks twice every few seconds until you answer. Its tile and the menu bar count (`2 waiting`, or `All clear`) blink with it. The window you are typing in holds still. Menus you opened yourself (`/theme`, `/model`) don't count, and neither does a prompt that is gone in under 1.5 seconds.
 - **Next.** One key goes to the window that has waited longest.
 - **Projects.** Each agent window is sorted into a project by itself. One key arranges a project's windows side by side, the same key puts them back.
-- **Your names.** Rename any window. The name shows on the map and in Terminal's title bar.
+- **Your names.** Rename any window, on the map or from the window itself. A Claude session is renamed for real, with its own `/rename`, so the name is in the title bar and in `/resume` too.
 
-Nothing floats over your windows and nothing follows them around, so moving windows with Rectangle or by hand costs nothing. Idle, Placard uses about 0.1% of one core.
+Nothing floats over your windows and nothing follows them around, so moving windows with Rectangle or by hand costs nothing. Idle, Placard uses under 0.1% of one core, and about 1% while a window blinks.
 
 ## Install
 
@@ -39,10 +39,10 @@ Builds are signed ad hoc, so macOS may ask again after a rebuild. Put a signing 
 |---|---|
 | Open the map | `⌃⌥Space`, or click the menu bar item |
 | Go to the longest wait | `⌃⌥Tab` |
-| Rename the front window | `⌃⌥L` |
+| Rename the front window | `⌃⌥L` or `⌃⌘L` |
 | Arrange the front window's project, or undo it | `⌃⌥A` |
 
-On the map: arrows move, `Tab` walks the windows in order of need, `Return` opens, `R` renames, `N` is next waiting, `A` arranges, `Esc` closes. Right-click a tile to change its project. Right-click the menu bar item for settings.
+On the map: arrows move, `Tab` walks the windows in order of need, `Return` opens, `R` renames, `N` is next waiting, `A` arranges, `Esc` closes. Right-click a tile to change its project. Right-click the menu bar item for settings, including flip and blink.
 
 ```sh
 placard                  # open the map
@@ -73,6 +73,7 @@ Then make Ink the default in Terminal's settings, and pick it with `/theme` in C
 - **Last words come from transcripts.** When a session changes state, Placard reads the end of its transcript under `~/.claude/projects`. They are shown, never stored or sent.
 - **Terminal is asked rarely.** One `osascript` call reads windows, ttys and colors when the map opens or an unknown session appears. Window positions come from the window server, only while the map is up.
 - **Projects come from Claude.** Once a session has its real name, the `claude` CLI (your own plan, Haiku, tools and hooks off) picks one word for it from the name, the folder, your first message and the projects already open. Without the CLI, plain rules do it. List your own in `~/Library/Application Support/Placard/projects.txt`, one `Name: what it is` per line.
+- **Renames wait their turn.** Placard types `/rename` into a session only when it is idle and its prompt is empty, so it never lands in something you are writing. Until then the map shows the new name and the title bar the old one.
 - **Colors always come back.** A flipped window's own background is written to disk before the flip, so even a killed Placard restores it at its next launch.
 - **Nothing else leaves your Mac.** No telemetry. State is in `~/Library/Application Support/Placard/state.json`, logs in `~/Library/Logs/Placard.log`.
 
@@ -80,7 +81,8 @@ Then make Ink the default in Terminal's settings, and pick it with `/theme` in C
 
 ```sh
 tests/run.sh            # layout, sessions, project rules, naming
-python3 tests/live.py   # the installed app, end to end, on a scratch window
+python3 tests/live.py   # the installed app, end to end, on a scratch window (it flashes)
+python3 tests/live_rename.py   # renames a real Claude session (uses a little of your plan)
 docs/make-shot.sh 0     # redraw the picture above from sample sessions
 ```
 

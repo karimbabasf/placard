@@ -52,11 +52,11 @@ own, letters = bg(win), ink(win)
 path = f"{HOME}/.claude/sessions/{pid}.json"
 
 
-def status(s):
+def status(s, reason="permission prompt"):
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump({"pid": pid, "sessionId": "placard-live-test", "cwd": HOME, "kind": "interactive", "name": "placard-7e",
-                   "nameSource": "derived", "status": s, "statusUpdatedAt": int(time.time() * 1000)}, f)
+                   "nameSource": "derived", "status": s, "waitingFor": reason, "statusUpdatedAt": int(time.time() * 1000)}, f)
     os.replace(tmp, path)
 
 
@@ -64,17 +64,35 @@ try:
     osa(f"set index of window id {front} to 1")
     time.sleep(0.5)
     assert osa("get id of front window") == front, "scratch window still in front"
-    status("waiting")
-    wait("waiting window turns white", lambda: near(bg(win), WHITE) and near(ink(win), [0, 0, 0]), 6)
-    subprocess.run(["open", "-g", "placard://next"])
-    wait("next brings it forward", lambda: osa("get id of front window") == win, 4)
-    status("busy")
-    wait("own colors back after the answer", lambda: near(bg(win), own) and near(ink(win), letters), 4)
     title = lambda: osa(f"get name of window id {win}")
     subprocess.run(["open", "-g", f"placard://rename?window={win}&name=Live%20%22test%22"])
     wait("rename shows in the title bar", lambda: title() == 'Live "test"', 4)
     subprocess.run(["open", "-g", f"placard://rename?window={win}&name="])
     wait("empty name gives the title back", lambda: "Live" not in title(), 4)
+    status("waiting", "dialog open")
+    time.sleep(4)
+    wait("a menu you opened does nothing", lambda: near(bg(win), own), 1)
+    status("waiting")
+    wait("waiting window turns white", lambda: near(bg(win), WHITE) and near(ink(win), [0, 0, 0]), 6)
+    subprocess.run(["open", "-g", "placard://next"])
+    wait("next brings it forward", lambda: osa("get id of front window") == win, 4)
+    osa(f"set index of window id {front} to 1")
+    seen = set()
+
+    def blinks():
+        seen.add("dark" if near(bg(win), own) else "white" if near(bg(win), WHITE) else "between")
+        return {"dark", "white"} <= seen
+
+    wait("it blinks, dark and white", blinks, 15)
+    p = subprocess.run(["pgrep", "-x", "Placard"], capture_output=True, text=True).stdout.strip()
+    cpu = lambda: sum(float(x) * k for x, k in zip(subprocess.run(["ps", "-o", "time=", "-p", p], capture_output=True, text=True).stdout.strip().split(":"), (60, 1)))
+    was = cpu()
+    time.sleep(15)
+    print(f"     blinking costs Placard {(cpu() - was) / 15 * 100:.1f}% of one core")
+    status("busy")
+    wait("own colors back after the answer", lambda: near(bg(win), own) and near(ink(win), letters), 4)
+    time.sleep(2)
+    wait("and stay back", lambda: near(bg(win), own) and near(ink(win), letters), 1)
     bounds = lambda: osa(f"get bounds of window id {win}")
     home = bounds()
     subprocess.run(["open", "-g", f"placard://label?window={win}&name=LiveTest"])

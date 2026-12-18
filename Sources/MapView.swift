@@ -8,7 +8,6 @@ extension Color {
 
 /// Ink, the map's palette. White with black letters means one thing: a session needs you.
 enum Ink {
-    static let well = Color.black.opacity(0.42)
     static let tile = Color(hex: 0x222326), selected = Color(hex: 0x3A3C41)
     static let text = Color(hex: 0xECECEC), quiet = Color(hex: 0xA0A2A7)
     static let call = Color.white, onCall = Color.black, onCallQuiet = Color(hex: 0x55575B)
@@ -29,7 +28,6 @@ struct MapView: View {
                     Text("No terminal windows open").font(Ink.font(18)).foregroundStyle(Ink.text)
                 } else {
                     DeskView(model: model)
-                    if !model.layout.shelf.isEmpty { ShelfView(model: model) }
                     KeysView(model: model)
                 }
             }
@@ -40,52 +38,23 @@ struct MapView: View {
     }
 }
 
-/// Your screens, with a tile where each window sits.
+/// A tile for every window, about where it sits on the desk.
 struct DeskView: View {
     let model: MapModel
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(Array(model.layout.screens.enumerated()), id: \.offset) { _, s in
-                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Ink.well)
-                    .frame(width: s.width, height: s.height).offset(x: s.minX, y: s.minY)
-            }
             ForEach(model.layout.tiles, id: \.id) { t in
                 if let item = model.items[t.id] {
-                    TileView(model: model, item: item, tile: t)
+                    TileView(model: model, item: item, size: t.rect.size)
                         .frame(width: max(1, t.rect.width), height: max(1, t.rect.height))
                         .offset(x: t.rect.minX, y: t.rect.minY)
-                        .zIndex(Double(t.z))
                         .animation(still || !model.settled ? nil : .spring(duration: 0.42, bounce: 0.15), value: t.rect)
                 }
             }
         }
         .frame(width: model.layout.size.width, height: model.layout.size.height, alignment: .topLeading)
-    }
-}
-
-/// Windows you can't see (covered, minimized, on another Space) share one bar as wide as the desk.
-struct ShelfView: View {
-    let model: MapModel
-    private var rows: [[Int]] {
-        let s = model.layout.shelf
-        return stride(from: 0, to: s.count, by: 4).map { Array(s[$0..<min($0 + 4, s.count)]) }
-    }
-
-    var body: some View {
-        VStack(spacing: MapLayout.inset) {
-            ForEach(rows, id: \.self) { row in
-                HStack(spacing: MapLayout.inset) {
-                    ForEach(row, id: \.self) { id in
-                        if let item = model.items[id] { TileView(model: model, item: item, tile: nil).frame(height: 48) }
-                    }
-                }
-            }
-        }
-        .padding(MapLayout.inset)
-        .background(Ink.well, in: .rect(cornerRadius: 22, style: .continuous))
-        .frame(width: max(480, model.layout.size.width))
     }
 }
 
@@ -118,39 +87,32 @@ struct KeysView: View {
 struct TileView: View {
     let model: MapModel
     let item: MapItem
-    let tile: MapLayout.Tile?      // nil on the shelf
+    let size: CGSize
     @FocusState private var typing: Bool
 
     private var picked: Bool { model.selected == item.id }
-    private var calls: Bool { item.state == .needsYou }
+    private var calls: Bool { item.state == .needsYou && !(model.dark && !picked) }
     private var editing: MapModel.Field? { model.editing.flatMap { $0.id == item.id ? $0.field : nil } }
-    private var room: CGRect { tile?.text ?? .zero }
     private var quiet: Color { calls ? Ink.onCallQuiet : Ink.quiet }
 
     var body: some View {
         Button { model.onPick(item.id) } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(calls ? Ink.call : picked ? Ink.selected : Ink.tile)
-                    .shadow(color: .black.opacity(tile?.lifted == true ? 0.5 : 0), radius: 12, y: 5)
-                if let tile {
-                    words.padding(.horizontal, 18).frame(width: room.width, height: room.height)
-                        .offset(x: room.midX - tile.rect.midX, y: room.midY - tile.rect.midY)
-                } else {
-                    HStack(spacing: 10) {
-                        name.lineLimit(1).layoutPriority(1)
-                        if editing == nil { StatusView(item: item, color: quiet).lineLimit(1) }
-                    }
-                    .padding(.horizontal, 16).frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
+            words.padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(calls ? Ink.call : picked ? Ink.selected : Ink.tile, in: .rect(cornerRadius: 18, style: .continuous))
             .foregroundStyle(calls ? Ink.onCall : Ink.text)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+        .overlay(alignment: .bottom) {
+            if picked, model.editing == nil, size.height > 110 {
+                RenameButton(color: quiet, strong: calls ? Ink.onCall : Ink.text) { model.edit(item.id, .name) }
+            }
+        }
         .animation(.easeOut(duration: 0.12), value: picked)
         .animation(.easeOut(duration: 0.2), value: item.state)
+        .animation(.easeInOut(duration: 0.09), value: model.dark)
         .onContinuousHover { if case .active = $0 { model.hover(item.id) } }
         .contextMenu { TileMenu(model: model, item: item) }
         .accessibilityLabel("\(item.name), \(item.status)")
@@ -159,10 +121,10 @@ struct TileView: View {
 
     private var words: some View {
         VStack(spacing: 5) {
-            name.font(Ink.font(room.width > 420 ? 22 : 17)).lineLimit(room.height > 90 ? 2 : 1)
-            StatusView(item: item, color: quiet)
-            if let line = item.line, editing == nil, room.height > 140, room.width > 200 {
-                Text(line).font(Ink.font(13)).lineSpacing(2).lineLimit(room.height > 240 ? 3 : 2)
+            name.font(Ink.font(size.width > 420 ? 22 : 17)).lineLimit(size.height > 90 ? 2 : 1)
+            StatusView(item: item, color: quiet, calls: calls, moving: model.settled)
+            if let line = item.line, editing == nil, size.height > 160, size.width > 200 {
+                Text(line).font(Ink.font(13)).lineSpacing(2).lineLimit(size.height > 240 ? 3 : 2)
                     .foregroundStyle(quiet).frame(maxWidth: 420).padding(.top, 9)
             }
         }
@@ -181,20 +143,34 @@ struct TileView: View {
     }
 }
 
+/// On the tile under the pointer or the arrows.
+struct RenameButton: View {
+    let color: Color, strong: Color
+    let run: () -> Void
+    @State private var over = false
+    var body: some View {
+        Button(action: run) { Text("Rename").font(Ink.font(13)).foregroundStyle(over ? strong : color).padding(.horizontal, 16).padding(.vertical, 12).contentShape(.rect) }
+            .buttonStyle(.plain).focusEffectDisabled()
+            .onHover { over = $0 }
+    }
+}
+
 /// "Working, 2 min". While it works a soft light runs through the words.
 struct StatusView: View {
     let item: MapItem
     let color: Color
+    let calls: Bool
+    let moving: Bool       // still while the map zooms, and while it is closed
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        if item.state == .working, !still {
+        if item.state == .working, moving, !still {
             TimelineView(.animation(minimumInterval: 1 / 30)) { t in
                 let x = t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4 * 2 - 0.5
                 text.foregroundStyle(LinearGradient(colors: [color, .white, color], startPoint: .init(x: x - 0.35, y: 0.5), endPoint: .init(x: x + 0.35, y: 0.5)))
             }
         } else {
-            text.foregroundStyle(item.state == .needsYou ? Ink.onCall : color)
+            text.foregroundStyle(calls ? Ink.onCall : color)
         }
     }
     private var text: some View { Text(item.status).monospacedDigit() }
